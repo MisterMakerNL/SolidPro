@@ -150,7 +150,9 @@ fn merged_locales() -> Result<(), String> {
     // message of every language. Other builds, the tests among them, keep the catalogs as they are,
     // so they stay the same as SolidCraft's.
     println!("cargo:rerun-if-env-changed=SOLIDPRO_BRAND");
-    if std::env::var("SOLIDPRO_BRAND").is_ok_and(|v| v == "1") {
+    let brand = std::env::var("SOLIDPRO_BRAND").is_ok_and(|v| v == "1");
+    println!("cargo:rustc-env=APP_BRAND_NAME={}", if brand { "SolidPro" } else { "SolidCraft" });
+    if brand {
         for catalog in catalogs.values_mut() {
             for text in catalog.values_mut() {
                 if let Value::String(s) = text

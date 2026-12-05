@@ -19,6 +19,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         "prefs.slicer_file_name",
         "prefs.designs_folder",
         "prefs.exports_folder",
+        "prefs.file_kinds.new_designs",
     ]
     .into_iter()
     .map(|id| ui_kit::ContentWidth::label(ui, app.tr_by_id(id)))
@@ -367,6 +368,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 }
             });
         });
+        file_kinds(app, ui, label_width);
         ui_kit::settings_section(ui, "weld_symbol_standard", tr!(app, "ui.weld.standard"), |ui| {
             let ids = solidcraft_engine::doc::weld::SYMBOL_STANDARDS;
             let labels = [tr!(app, "ui.weld.standard.iso_a"), tr!(app, "ui.weld.standard.iso_b"), tr!(app, "ui.weld.standard.aws")];
@@ -381,6 +383,36 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 ui.add_enabled_ui(false, |ui| ui_kit::text(ui, app.tr_by_id(id), ui_kit::Text::Inline));
             }
         });
+    });
+}
+
+/// File kinds (#22732): whether File › New makes hybrid designs only (the default, as before) or
+/// parts, assemblies, drawings, sheet metal parts, weldments and standard parts too, each saved
+/// as its own file type; and whether standard parts may be edited (off: they are protected).
+fn file_kinds(app: &mut SolveApp, ui: &mut egui::Ui, label_width: f32) {
+    let t = Tokens::get();
+    ui_kit::settings_section(ui, "file_kinds", tr!(app, "prefs.file_kinds"), |ui| {
+        ui_kit::settings_form(ui, label_width, |ui| {
+            ui_kit::settings_row_help(ui, tr!(app, "prefs.file_kinds.new_designs"), tr!(app, "prefs.file_kinds.new_designs_help"), |ui| {
+                ui_kit::settings_control_width(ui, t.space_24 * 11.0, |ui| {
+                    let mut selected = FileKinds::ALL.iter().position(|k| *k == app.preferences.file_kinds).unwrap_or(0);
+                    let options: Vec<&str> = FileKinds::ALL.iter().map(|k| app.tr_by_id(k.label_id())).collect();
+                    let response = ui_kit::dropdown(ui, "pref_file_kinds", &mut selected, &options);
+                    crate::scenario::publish_target("prefs:file_kinds", response.rect);
+                    if let Some(choice) = FileKinds::ALL.get(selected) {
+                        app.preferences.file_kinds = *choice;
+                    }
+                });
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            let response =
+                setting::allow_editing_standard_parts(app, ui).backing_on_hover_text(tr!(app, "prefs.file_kinds.allow_editing_standard_parts_help"));
+            crate::scenario::publish_target("prefs:allow_editing_standard_parts", response.rect);
+        });
+        if app.preferences.file_kinds == FileKinds::PartsAndAssemblies {
+            ui_kit::text(ui, tr!(app, "prefs.file_kinds.file_types"), ui_kit::Text::Hint("file_kinds"));
+        }
     });
 }
 

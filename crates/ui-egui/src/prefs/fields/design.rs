@@ -8,6 +8,9 @@
 macro_rules! design_preferences {
     ($next:ident $(, $rest:ident)* ; $($fields:tt)*) => {
         $next! { $($rest),* ; $($fields)*
+            /// Standard parts (`.scstd`, #22732) may be edited. Off by default: a standard part is
+            /// protected, its changing commands greyed out and any change refused.
+            allow_editing_standard_parts: bool = false, PAGE_DESIGN => check_id("prefs.file_kinds.allow_editing_standard_parts");
             angle_decimals: u8 = 1, PAGE_DESIGN;
             /// The template new drawings of an assembly start from: an assembly's built-in, by name (ISO A2
             /// when not set, or set to one this version doesn't have for an assembly), or a template
@@ -51,6 +54,9 @@ macro_rules! design_preferences {
             /// The folder export dialogs (File › Export, Save As Mesh, drawings and other saved files)
             /// open in, until another folder is chosen in one (#5522). Empty: the folder last used.
             exports_folder: String = String::new(), PAGE_DESIGN;
+            /// Which designs File › New makes (#22732): hybrid designs only, as before (the default), or
+            /// parts and assemblies too, with New part and New assembly beside New design.
+            file_kinds: FileKinds = FileKinds::default(), PAGE_DESIGN;
             /// Fit tolerance for new interactive Forms; saved features retain their tolerance.
             forms_cad_tolerance: f64 = 0.05, PAGE_DESIGN, accept(0.000001..=1.0);
             /// Focus the Form editor on sculpting controls and the active insertion tool.

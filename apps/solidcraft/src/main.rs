@@ -1257,14 +1257,15 @@ fn services(cc: &eframe::CreationContext<'_>, folder: &DialogFolder) -> Services
             Box::pin(async move { folder.answer_folder(future.await) })
         })),
         pick_save: Some(Box::new(move |name: &str, exts: &[&str]| {
-            let design = exts == [io::DESIGN_EXT, "json"];
+            // A design: its kind's file type (or `.sc`) and plain JSON (#22732).
+            let design = matches!(exts, [ext, "json"] if io::is_design_ext(ext));
             let kind = if design { DialogKind::Design } else { DialogKind::Export };
             let dialog = save_folder.start(kind, parent.clone()).set_file_name(name);
             let dialog = if design {
                 if name.ends_with(".json") {
-                    dialog.add_filter("Plain JSON design", &["json"]).add_filter("SolidCraft container", &[io::DESIGN_EXT])
+                    dialog.add_filter("Plain JSON design", &["json"]).add_filter("SolidPro design", &exts[..1])
                 } else {
-                    dialog.add_filter("SolidCraft container", &[io::DESIGN_EXT]).add_filter("Plain JSON design", &["json"])
+                    dialog.add_filter("SolidPro design", &exts[..1]).add_filter("Plain JSON design", &["json"])
                 }
             } else if exts.is_empty() {
                 // A folder named by the user (an SDF model): no filter, so nothing is appended.
@@ -1627,7 +1628,7 @@ impl solidcraft_ui_egui::agent_chat::backend::Secrets for Keychain {
 /// The per-user settings folder: eframe's storage (`app.ron`) and the anti-aliasing preference.
 fn settings_dir() -> Result<Option<std::path::PathBuf>, String> {
     let selected = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR");
-    startup::settings_directory(selected.as_deref(), eframe::storage_dir("SolidCraft"))
+    startup::settings_directory(selected.as_deref(), eframe::storage_dir("SolidPro"))
 }
 
 /// The anti-aliasing preference, kept next to eframe's storage (it is needed before the
@@ -1660,7 +1661,8 @@ fn graphics() -> Option<serde_json::Value> {
 }
 
 fn restore_preferences(app: &mut SolveApp, stored_ui: Option<&str>, saved_graphics: Option<&serde_json::Value>, safe_mode: bool) {
-    if let Some(p) = stored_ui.filter(|_| !safe_mode) {
+    // SolidPro: a first launch, with nothing saved yet, starts from SolidPro's own settings.
+    if let Some(p) = stored_ui.or(Some(solidcraft_ui_egui::prefs::SOLIDPRO_DEFAULTS)).filter(|_| !safe_mode) {
         app.load_prefs(p);
     }
     // Even safe mode edits the real graphics.json. Keep its choices in Preferences so an
@@ -1775,7 +1777,7 @@ fn app_viewport(custom_titlebar: bool) -> Result<egui::ViewportBuilder, eframe::
     #[cfg(not(target_os = "macos"))]
     let icon =
         egui::IconData { rgba: app_icon::rgba(64).map_err(|e| eframe::Error::AppCreation(std::io::Error::other(e).into()))?, width: 64, height: 64 };
-    Ok(solidcraft_ui_egui::window_chrome::viewport("SolidCraft", APP_ID, custom_titlebar).with_icon(icon))
+    Ok(solidcraft_ui_egui::window_chrome::viewport("SolidPro", APP_ID, custom_titlebar).with_icon(icon))
 }
 
 /// The window's app id: it names the desktop entry, so it is the packages' reverse-DNS id.

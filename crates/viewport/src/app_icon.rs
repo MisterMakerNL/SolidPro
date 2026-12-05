@@ -1,50 +1,102 @@
-//! Application mark: five faces with transparent gaps, shared by desktop, packaging and CLI.
+//! Application mark: the SolidPro S in its red and white frame, shared by desktop, packaging
+//! and CLI. Drawn from `docs/solidpro/solidpro-icon.svg` (its author's own artwork): the same
+//! frames, the same S outline and the same 9-unit black strokes, in that SVG's 332-unit square.
 //! Geometry and colours are supplied here without reading application environment variables.
 type P = (f32, f32);
 
-/// One face in that SVG's units: its outline, and its linear gradient from one point and
-/// colour to another.
-struct Face {
-    outline: &'static [P],
-    from: (P, [u8; 3]),
-    to: (P, [u8; 3]),
+/// The mark's side in SVG units: it is square.
+const SIDE: f32 = 332.0;
+/// The frames' and the S's red, and the outline black and the field white.
+const RED: [u8; 3] = [0xed, 0x1c, 0x24];
+const BLACK: [u8; 3] = [0, 0, 0];
+const WHITE: [u8; 3] = [0xff, 0xff, 0xff];
+/// The strokes' width in SVG units.
+const STROKE: f32 = 9.0;
+/// Where the S sits in the square (the SVG's `translate`).
+const S_OFFSET: P = (19.5, -3.2);
+/// The S's outline, as the SVG gives it: absolute moves, lines and cubic curves.
+const S_PATH: &str = "M145.834 282.288 C131.181 282.288 116.917 279.735 103.041 274.629 C89.165 269.523 76.677 261.53 65.576 250.651 L91.552 218.681 C99.322 225.564 108.147 230.837 118.027 234.5 C127.906 238.163 137.619 239.995 147.166 239.995 C157.379 239.995 164.983 238.108 169.978 234.333 C174.973 230.559 177.471 225.453 177.471 219.014 C177.471 212.132 174.64 207.081 168.979 203.862 C163.318 200.643 155.714 197.035 146.167 193.039 L117.86 181.383 C110.534 178.275 103.54 174.057 96.88 168.728 C90.219 163.4 84.78 156.851 80.562 149.08 C76.344 141.31 74.234 132.207 74.234 121.772 C74.234 109.784 77.509 98.905 84.059 89.136 C90.608 79.368 99.711 71.597 111.366 65.825 C123.022 60.052 136.398 57.166 151.495 57.166 C164.594 57.166 177.193 59.553 189.293 64.326 C201.393 69.099 212.105 75.815 221.43 84.474 L195.454 116.111 C188.35 111.005 181.079 106.953 173.641 103.956 C166.204 100.958 158.822 99.46 151.495 99.46 C143.059 99.46 136.343 101.181 131.348 104.622 C126.352 108.063 123.855 112.892 123.855 119.108 C123.855 125.769 127.018 130.764 133.346 134.094 C139.673 137.424 147.499 140.977 156.824 144.751 L184.797 156.073 C198.118 161.402 208.608 168.728 216.268 178.053 C223.927 187.377 227.757 199.699 227.757 215.018 C227.757 227.007 224.538 238.108 218.1 248.32 C211.661 258.533 202.337 266.747 190.126 272.964 C177.915 279.18 163.151 282.288 145.834 282.288 Z";
+
+/// The S's outline as one closed polygon in SVG units, its curves cut into short straight pieces;
+/// none when the path can't be read.
+fn s_outline() -> Option<Vec<P>> {
+    // Commands are letters that may touch their first number ("M145.8"): split them off.
+    let spaced: String = S_PATH.chars().flat_map(|c| if c.is_ascii_alphabetic() { vec![' ', c, ' '] } else { vec![c] }).collect();
+    let tokens: Vec<&str> = spaced.split_whitespace().collect();
+    let number = |i: usize| -> Option<f32> { tokens.get(i)?.parse().ok() };
+    let point = |i: usize| -> Option<P> { Some((number(i)? + S_OFFSET.0, number(i + 1)? + S_OFFSET.1)) };
+    let mut points: Vec<P> = Vec::new();
+    let mut i = 0;
+    while let Some(command) = tokens.get(i) {
+        match *command {
+            "M" | "L" => {
+                points.push(point(i + 1)?);
+                i += 3;
+            }
+            "C" => {
+                let start = *points.last()?;
+                let (c1, c2, end) = (point(i + 1)?, point(i + 3)?, point(i + 5)?);
+                const PIECES: usize = 16;
+                for k in 1..=PIECES {
+                    let t = k as f32 / PIECES as f32;
+                    let u = 1.0 - t;
+                    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                    points.push((a * start.0 + b * c1.0 + c * c2.0 + d * end.0, a * start.1 + b * c1.1 + c * c2.1 + d * end.1));
+                }
+                i += 7;
+            }
+            "Z" => break,
+            _ => return None,
+        }
+    }
+    (points.len() >= 3).then_some(points)
 }
 
-const FACES: [Face; 5] = [
-    // Inner side of the upper step.
-    Face {
-        outline: &[(547.883, 282.66), (709.797, 188.211), (709.797, 375.985)],
-        from: ((619.14, 179.734), [29, 99, 198]),
-        to: ((694.687, 396.761), [21, 73, 158]),
-    },
-    // Top of the lower step.
-    Face {
-        outline: &[(727.797, 593.626), (727.797, 407.136), (889.571, 500.381)],
-        from: ((619.14, 413.244), [69, 159, 255]),
-        to: ((790.839, 605.547), [35, 121, 231]),
-    },
-    // Right face, with the recess.
-    Face {
-        outline: &[(530.0, 521.17), (691.797, 427.912), (691.797, 655.928), (907.594, 531.545), (907.594, 740.159), (530.0, 957.8)],
-        from: ((632.876, 399.508), [27, 102, 207]),
-        to: ((783.971, 968.175), [18, 69, 150]),
-    },
-    // Left face, stepped.
-    Face {
-        outline: &[(116.406, 510.769), (116.406, 303.529), (494.0, 521.17), (494.0, 957.8), (314.203, 854.167), (314.203, 624.777)],
-        from: ((207.063, 303.357), [37, 141, 245]),
-        to: ((426.837, 968.175), [20, 97, 218]),
-    },
-    // Top of the extruded profile.
-    Face {
-        outline: &[(134.374, 272.334), (512.0, 53.364), (691.828, 157.015), (476.117, 282.846), (673.752, 396.761), (512.0, 489.993)],
-        from: ((385.63, 53.364), [81, 173, 255]),
-        to: ((522.989, 510.769), [43, 131, 241]),
-    },
-];
+/// Fill polygon `v` (samples) with `colour`: even-odd spans per row, so concave outlines work.
+fn fill(buf: &mut [[u8; 4]], n: usize, v: &[P], colour: [u8; 3]) {
+    let (top, bottom) = v.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let mut xs = Vec::with_capacity(v.len());
+    for y in ((top - 0.5).ceil() as i32).max(0)..=((bottom - 0.5).floor() as i32).min(n as i32 - 1) {
+        let cy = y as f32 + 0.5;
+        xs.clear();
+        for i in 0..v.len() {
+            let (a, b) = (v[i], v[(i + 1) % v.len()]);
+            if (a.1 <= cy) != (b.1 <= cy) {
+                xs.push(a.0 + (cy - a.1) / (b.1 - a.1) * (b.0 - a.0));
+            }
+        }
+        xs.sort_by(f32::total_cmp);
+        for &[from, to] in xs.as_chunks::<2>().0 {
+            for x in ((from - 0.5).ceil() as i32).max(0)..=((to - 0.5).floor() as i32).min(n as i32 - 1) {
+                if let Some(px) = buf.get_mut(y as usize * n + x as usize) {
+                    *px = [colour[0], colour[1], colour[2], 255];
+                }
+            }
+        }
+    }
+}
 
-/// The mark's extent in SVG units: left, top, width, height.
-const BOUNDS: (f32, f32, f32, f32) = (116.406, 53.364, 791.188, 904.436);
+/// An axis-aligned rectangle from `(x0, y0)` to `(x1, y1)`.
+fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<P> {
+    vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+}
+
+/// Draw a closed outline `v` (samples) as a line `width` wide: each piece a quad, each corner a
+/// disc, as an SVG stroke with round joins looks.
+fn stroke(buf: &mut [[u8; 4]], n: usize, v: &[P], width: f32, colour: [u8; 3]) {
+    let r = width / 2.0;
+    for i in 0..v.len() {
+        let (a, b) = (v[i], v[(i + 1) % v.len()]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len > 0.0 {
+            let (nx, ny) = (-dy / len * r, dx / len * r);
+            fill(buf, n, &[(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)], colour);
+        }
+        let disc: Vec<P> = (0..16).map(|k| k as f32 * std::f32::consts::TAU / 16.0).map(|t| (a.0 + r * t.cos(), a.1 + r * t.sin())).collect();
+        fill(buf, n, &disc, colour);
+    }
+}
 
 /// Render the application mark as row-major, straight-alpha RGBA pixels.
 ///
@@ -53,42 +105,25 @@ pub fn rgba(size: usize) -> Result<Vec<u8>, String> {
     if !(1..=2048).contains(&size) {
         return Err("icon size must be 1..=2048".into());
     }
+    let s_outline = s_outline().ok_or("icon: the S outline can't be read")?;
     // Coverage buffer at 4x4 samples per pixel (2x2 for big sizes), averaged down at the end.
     let ss = if size > 512 { 2 } else { 4 };
     let n = size * ss;
     let mut buf = vec![[0u8; 4]; n * n];
-    let (bx, by, bw, bh) = BOUNDS;
-    let s = n as f32 / bh; // SVG units -> samples: the mark fills the height
-    let (ox, oy) = ((n as f32 - bw * s) / 2.0 - bx * s, -by * s); // and is centred sideways
-    // Fill each face's outline (even-odd spans per row, so concave outlines work) with its gradient.
-    for face in &FACES {
-        let v: Vec<P> = face.outline.iter().map(|p| (ox + p.0 * s, oy + p.1 * s)).collect();
-        let (((fx, fy), c0), ((tx, ty), c1)) = (face.from, face.to);
-        let (gx, gy) = (tx - fx, ty - fy);
-        let g2 = gx * gx + gy * gy;
-        let (top, bottom) = v.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
-        let mut xs = Vec::with_capacity(v.len());
-        for y in ((top - 0.5).ceil() as i32).max(0)..=((bottom - 0.5).floor() as i32).min(n as i32 - 1) {
-            let cy = y as f32 + 0.5;
-            xs.clear();
-            for i in 0..v.len() {
-                let (a, b) = (v[i], v[(i + 1) % v.len()]);
-                if (a.1 <= cy) != (b.1 <= cy) {
-                    xs.push(a.0 + (cy - a.1) / (b.1 - a.1) * (b.0 - a.0));
-                }
-            }
-            xs.sort_by(f32::total_cmp);
-            for &[from, to] in xs.as_chunks::<2>().0 {
-                for x in ((from - 0.5).ceil() as i32).max(0)..=((to - 0.5).floor() as i32).min(n as i32 - 1) {
-                    // The sample's place along the gradient, in SVG units.
-                    let (px, py) = ((x as f32 + 0.5 - ox) / s, (cy - oy) / s);
-                    let t = (((px - fx) * gx + (py - fy) * gy) / g2).clamp(0.0, 1.0);
-                    let mix = |k: usize| (f32::from(c0[k]) + (f32::from(c1[k]) - f32::from(c0[k])) * t).round() as u8;
-                    buf[y as usize * n + x as usize] = [mix(0), mix(1), mix(2), 255];
-                }
-            }
-        }
-    }
+    let s = n as f32 / SIDE; // SVG units -> samples: the mark fills the square
+    let at = |p: &P| (p.0 * s, p.1 * s);
+    let scaled = |v: Vec<P>| v.iter().map(at).collect::<Vec<P>>();
+    let h = STROKE / 2.0;
+    // The outer frame: black edge, red band, black edge, white field (the SVG's two rects with
+    // their strokes, painted in order).
+    fill(&mut buf, n, &scaled(rect(0.0, 0.0, SIDE, SIDE)), BLACK);
+    fill(&mut buf, n, &scaled(rect(4.5 + h, 4.5 + h, 327.5 - h, 327.5 - h)), RED);
+    fill(&mut buf, n, &scaled(rect(31.5 - h, 31.5 - h, 300.5 + h, 300.5 + h)), BLACK);
+    fill(&mut buf, n, &scaled(rect(31.5 + h, 31.5 + h, 300.5 - h, 300.5 - h)), WHITE);
+    // The S: filled red, then its black stroke over the edge.
+    let outline = scaled(s_outline);
+    fill(&mut buf, n, &outline, RED);
+    stroke(&mut buf, n, &outline, STROKE * s, BLACK);
     // Average each ss x ss block down to one pixel (straight alpha = covered share).
     let mut rgba = Vec::with_capacity(size * size * 4);
     for y in 0..size {
@@ -118,31 +153,24 @@ pub fn rgba(size: usize) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    /// The mark at window and package sizes: a square of the right size, opaque edge to edge,
+    /// with the red frame, the white field and the red S where the SVG draws them.
     #[test]
-    fn shared_mark_has_transparency_and_original_colors_at_window_and_package_sizes() {
+    fn the_solidpro_mark_draws_its_frame_field_and_s() {
         for size in [16, 24, 32, 48, 64, 128, 256] {
             let pixels = super::rgba(size).expect("valid size");
             assert_eq!(pixels.len(), size * size * 4);
-            assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
-            assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255 && p[2] > p[0]));
+            assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] > 0), "{size}: opaque to the edges");
         }
-        assert!(super::rgba(0).is_err());
-        assert!(super::rgba(2049).is_err());
-    }
-
-    /// Borderless: no white edge lines, and the gaps between faces are see-through. At 256 px
-    /// the gap between the left and right faces (SVG x 494..530) is transparent on the row
-    /// through the middle of the mark, and no opaque pixel is white.
-    #[test]
-    fn shared_mark_is_borderless() {
-        let size = 256;
+        let size = 332;
         let pixels = super::rgba(size).expect("valid size");
         let px = |x: usize, y: usize| pixels.as_chunks::<4>().0[y * size + x];
-        let s = size as f32 / 904.436;
-        let gap_x = ((size as f32 - 791.188 * s) / 2.0 + (512.0 - 116.406) * s) as usize;
-        let row = ((750.0 - 53.364) * s) as usize;
-        assert_eq!(px(gap_x, row)[3], 0, "the seam between the left and right faces is a gap");
-        assert!(px(gap_x - 8, row)[3] == 255 && px(gap_x + 8, row)[3] == 255, "faces on both sides of the gap");
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0 || p[0] < 200), "no white edges");
+        assert_eq!(px(16, 166)[..3], super::RED, "the red frame band");
+        assert_eq!(px(1, 166)[..3], super::BLACK, "the outer black edge");
+        assert_eq!(px(50, 50)[..3], super::WHITE, "the white field");
+        let red_in_field = (40..292).flat_map(|y| (40..292).map(move |x| (x, y))).filter(|&(x, y)| px(x, y)[..3] == super::RED).count();
+        assert!(red_in_field > 252 * 252 / 6, "the S fills part of the field: {red_in_field} red pixels");
+        assert!(super::rgba(0).is_err());
+        assert!(super::rgba(2049).is_err());
     }
 }

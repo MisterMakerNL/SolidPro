@@ -1148,6 +1148,35 @@ fn same_orientation(a: Camera, b: Camera) -> bool {
     ar.dot(br) > near && au.dot(bu) > near && ab.dot(bb) > near
 }
 
+/// Which designs File › New makes (Preferences › Design › File kinds, #22732).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKinds {
+    /// Hybrid designs only, which hold anything: File › New offers New design, as before.
+    #[default]
+    Hybrid,
+    /// Parts and assemblies too: File › New also offers New part and New assembly.
+    PartsAndAssemblies,
+}
+
+impl FileKinds {
+    pub const ALL: [FileKinds; 2] = [FileKinds::Hybrid, FileKinds::PartsAndAssemblies];
+
+    /// The catalog id of its name in Preferences.
+    pub fn label_id(self) -> &'static str {
+        match self {
+            FileKinds::Hybrid => "prefs.file_kinds.hybrid",
+            FileKinds::PartsAndAssemblies => "prefs.file_kinds.parts_and_assemblies",
+        }
+    }
+}
+
+/// Standard parts may be edited in the open design as Preferences › Design › File kinds says
+/// (#22732): the engine refuses every change to one while this is off.
+pub fn apply_standard_parts(app: &mut SolveApp) {
+    app.session.standard_parts_editable = app.preferences.allow_editing_standard_parts;
+}
+
 /// How the offer to stand a file up is made when its header names no program known to save Y up
 /// (Preferences: "For files from unknown programs", #7717). A file from SolidWorks is asked in the
 /// dialog (only the note when it already stands on Z, unless this is Ask); SolidCraft's own files
@@ -1603,7 +1632,7 @@ macro_rules! preference_settings {
         pub(crate) const FIELD_PAGES: &[(&str, Option<usize>)] = &[$((stringify!($field), preference_settings!(@page $($page)?)),)*];
 
         fn reset_preferences(p: &mut Prefs, page: usize) {
-            let d = Prefs::default();
+            let d = solidpro_defaults();
             $($(if page == $page { p.$field = d.$field; })?)*
         }
 
@@ -2430,6 +2459,7 @@ pub fn apply(app: &mut SolveApp, ctx: &egui::Context) {
     apply_file_limits(&app.preferences);
     apply_sketch_limit(&app.preferences);
     apply_tolerance_heal(&app.preferences);
+    apply_standard_parts(app);
     // The viewport's display quality (an unknown saved value draws at Normal).
     let quality = solidcraft_engine::doc::display_quality::DisplayQuality::parse(&app.preferences.display_quality).unwrap_or_default();
     solidcraft_engine::doc::display_quality::set_current(quality);
@@ -2536,6 +2566,22 @@ pub(crate) fn apply_new_design_units(app: &mut SolveApp, units: &str) {
     if app.session.doc.features.is_empty() && app.session.doc.units != units {
         let saved = !app.session.is_dirty();
         if app.session.execute("document.units", &json!({ "units": units })).is_ok() {
+            app.session.undo.pop();
+            if saved {
+                app.session.mark_saved();
+            }
+        }
+    }
+}
+
+/// Make an empty design a part, an assembly or (`None`) a hybrid design (#22732), as File › New
+/// chose, without an undo step and without making a saved design unsaved: like its units, a new
+/// design's kind is how it starts, not an edit.
+pub(crate) fn apply_new_design_kind(app: &mut SolveApp, kind: Option<solidcraft_engine::doc::file_kind::FileKind>) {
+    if app.session.doc.features.is_empty() && app.session.doc.kind != kind {
+        let saved = !app.session.is_dirty();
+        let id = kind.map_or("hybrid", |kind| kind.id());
+        if app.session.execute("document.kind", &json!({ "kind": id })).is_ok() {
             app.session.undo.pop();
             if saved {
                 app.session.mark_saved();
@@ -4768,6 +4814,23 @@ fn pop_out_window_defaults<'de, D: serde::Deserializer<'de>>(deserializer: D) ->
 /// Saved preferences, keeping every one that still reads. A value this version doesn't
 /// understand (a setting a newer or older release saved differently, a hand edit) falls back to
 /// its default on its own instead of discarding all of them.
+/// SolidPro's default settings: its author's UI and preferences, without the theme or anything
+/// personal (`docs/solidpro/solidpro-default-settings.json`). A first launch loads them whole;
+/// Restore page defaults takes a page's preferences from them.
+pub const SOLIDPRO_DEFAULTS: &str = include_str!("../../../docs/solidpro/solidpro-default-settings.json");
+
+/// The preferences SolidPro starts from and restores. Tests keep SolidCraft's own defaults, so
+/// they stay the same as SolidCraft's.
+pub fn solidpro_defaults() -> Prefs {
+    if cfg!(test) {
+        return Prefs::default();
+    }
+    serde_json::from_str::<serde_json::Value>(SOLIDPRO_DEFAULTS)
+        .ok()
+        .and_then(|all| all.get("preferences").cloned())
+        .map_or_else(Prefs::default, |prefs| lenient(&prefs))
+}
+
 pub fn lenient(saved: &serde_json::Value) -> Prefs {
     if let Ok(p) = serde_json::from_value::<Prefs>(saved.clone()) {
         return limit_toolbar_tabs(limit_disabled_plugins(migrate(p)));
@@ -5163,6 +5226,7 @@ fn apply_preferences(app: &mut SolveApp, new: Prefs, p: &serde_json::Value) -> R
     apply_file_limits(&app.preferences);
     apply_sketch_limit(&app.preferences);
     apply_tolerance_heal(&app.preferences);
+    apply_standard_parts(app);
     if units_changed {
         default_units_changed(app);
     }
@@ -11342,6 +11406,34 @@ mod tests {
         assert!(crate::scenario::rect_of("prefs:max_design_file_mb").is_some());
         h.call("ui.prefs", json!({"button": "defaults"}));
         assert_eq!(super::file_limits(&h.app.preferences), FileLimits::DEFAULT);
+        h.call("ui.prefs", json!({"button": "cancel"}));
+    }
+
+    /// #22732: Preferences › Design › File kinds starts at Hybrid only, with standard parts
+    /// protected. Turning on editing standard parts reaches the open design's session; the
+    /// checkbox shows on the page with the file kinds; Design's Restore Defaults puts it all back.
+    #[test]
+    fn file_kinds_and_standard_part_editing_reach_the_session() {
+        use serde_json::json;
+        let mut h = crate::scenario::Harness::new();
+        assert_eq!(h.app.preferences.file_kinds, super::FileKinds::Hybrid);
+        assert!(!h.app.preferences.allow_editing_standard_parts);
+        h.frames(1);
+        assert!(!h.app.session.standard_parts_editable, "standard parts start protected");
+
+        let out = h.call("ui.prefs", json!({"file_kinds": "parts_and_assemblies", "allow_editing_standard_parts": true}));
+        assert_eq!(out["result"]["file_kinds"], "parts_and_assemblies", "{out}");
+        h.frames(1);
+        assert!(h.app.session.standard_parts_editable, "the setting reaches the session");
+
+        h.call("ui.prefs", json!({"open": "Design"}));
+        h.frames(2);
+        super::reveal_preference(&mut h, "prefs:file_kinds");
+        assert!(crate::scenario::rect_of("prefs:allow_editing_standard_parts").is_some());
+        h.call("ui.prefs", json!({"button": "defaults"}));
+        h.frames(1);
+        assert_eq!(h.app.preferences.file_kinds, super::FileKinds::Hybrid);
+        assert!(!h.app.session.standard_parts_editable, "the defaults protect standard parts again");
         h.call("ui.prefs", json!({"button": "cancel"}));
     }
 

@@ -310,8 +310,8 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             let bar = app_bar::AppBar {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
-                mark: &|painter, at| solidcraft_look::glyphs::brand_mark(painter, at),
-                name: "SolidCraft",
+                mark: &|painter, at| crate::brand::mark(painter, at),
+                name: crate::brand::NAME,
                 leading: crate::parts_library::available(app).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
                 file: tr!(app, "ui.file"),
@@ -681,7 +681,8 @@ impl FileAction {
             return;
         }
         match self {
-            Self::New => crate::documents::new_design(app),
+            // Asks for the kind when Preferences offers parts and assemblies (#22732).
+            Self::New => crate::new_kind_chooser::new_design(app),
             Self::NewDrawing => new_drawing(app),
             Self::Open => app.pick_open(|app, path| {
                 if let Some(path) = path {
@@ -720,6 +721,14 @@ impl FileAction {
 /// drawing open in Design would refuse every model command, so a refused create goes back, but
 /// only if this call entered Drawing: started in Drawing, the user stays where they were.
 fn new_drawing(app: &mut SolveApp) {
+    // With parts, assemblies and drawings (#22732), a part's or an assembly's drawing is a drawing
+    // file of its own that links the design; a drawing file makes its drawings in itself.
+    if app.preferences.file_kinds == crate::prefs::FileKinds::PartsAndAssemblies
+        && app.session.doc.kind != Some(solidcraft_engine::doc::file_kind::FileKind::Drawing)
+    {
+        crate::new_kind_chooser::drawing_of_open_design(app);
+        return;
+    }
     let entered = !crate::drawing_workspace::active(app);
     let made = crate::workspace::enter(app, "drawing").and_then(|()| {
         app.run("drawing.create", json!({})).map(drop).inspect_err(|_| {
@@ -1074,14 +1083,20 @@ pub fn save_all(app: &mut SolveApp) {
     crate::save_job::start_all(app);
 }
 
+/// The file type the open design is saved as: its kind's (`bracket.scprt`, #22732), or `.sc`
+/// for a hybrid design.
+pub(crate) fn design_extension(app: &SolveApp) -> &'static str {
+    solidcraft_engine::cmd::file_kind::extension(&app.session.doc)
+}
+
 pub(crate) fn save_as(app: &mut SolveApp) {
-    save_as_with_extension(app, solidcraft_engine::io::DESIGN_EXT);
+    save_as_with_extension(app, design_extension(app));
 }
 
 /// Save As offering a copy's name ("Bracket copy"), so the file it is a copy of is kept.
 pub(crate) fn save_copy(app: &mut SolveApp) {
     let name = tr!("document.copy_name", name = &app.session.save_as_name());
-    save_as_named(app, &name, solidcraft_engine::io::DESIGN_EXT);
+    save_as_named(app, &name, design_extension(app));
 }
 
 /// Save As offers the open file's own name, not the name stored in the design (#8329).
@@ -1106,7 +1121,8 @@ pub(crate) fn save_as_named(app: &mut SolveApp, name: &str, extension: &str) {
         return;
     }
     let name = format!("{name}.{extension}");
-    app.pick_save(&name, &[solidcraft_engine::io::DESIGN_EXT, "json"], |app, path| {
+    let types = [design_extension(app), "json"];
+    app.pick_save(&name, &types, |app, path| {
         // A save under way answers a closing tab when it ends.
         if let Some(path) = path
             && {
@@ -4721,7 +4737,7 @@ mod header_report_tests {
         h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
         assert!(h.app.help.menu);
         let version = tr!("help.version", version = crate::update::current_version());
-        assert!(h.widget("About SolidCraft").is_some());
+        assert!(h.widget("About SolidPro").is_some());
         assert!(h.widget(&version).is_none(), "the Help menu has no version row");
     }
 
@@ -4764,7 +4780,7 @@ mod header_report_tests {
         h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
         assert!(h.app.help.menu);
         let version = tr!("help.version", version = crate::update::current_version());
-        let [_, about] = h.widget("About SolidCraft").unwrap();
+        let [_, about] = h.widget("About SolidPro").unwrap();
         let [_, row] = h.widget(&version).expect("the Help menu lists the version");
         let [_, shortcuts] = h.widget("Keyboard Shortcuts").unwrap();
         assert!(about < row && row < shortcuts, "between About and Keyboard Shortcuts");

@@ -1125,6 +1125,9 @@ pub struct Session {
     /// How calls that break a command's parameter contract are treated (off by default). It
     /// belongs to the session, not the design, so it survives opening and starting designs.
     pub param_check: schema::ParamCheck,
+    /// Whether standard parts may be edited (SolidPro, #22732): off, a standard part refuses every
+    /// change. The host sets it from its preferences; it belongs to the session, not the design.
+    pub standard_parts_editable: bool,
     /// How the host uploads a model to EasyPrint (`file.open_in_easyprint`); `None`: it can't. It
     /// belongs to the session like `param_check`, so it survives opening and starting designs.
     pub easyprint_upload: Option<EasyPrintUpload>,
@@ -1875,6 +1878,7 @@ impl Session {
             plugin_state: plugin::AppState::for_process(),
             plugin_forms_interactive: false,
             param_check: schema::ParamCheck::Off,
+            standard_parts_editable: false,
             easyprint_upload: None,
             keep_print_faces: true,
             appearance_library: None,
@@ -2212,7 +2216,8 @@ impl Session {
         let stem = self.path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|s| s.to_string_lossy().trim().to_string());
         match stem {
             Some(stem) if !stem.is_empty() && self.doc.name == self.saved.name => stem,
-            _ => self.doc.name.clone(),
+            // A part or an assembly is offered its name with its kind's tag (#22732).
+            _ => cmd::file_kind::file_stem(&self.doc),
         }
     }
 
@@ -4276,6 +4281,14 @@ impl Session {
             }
             r => r,
         };
+        // A part or an assembly holds only what its kind may hold, whichever command tries to add
+        // something else (#22732).
+        let r = match r {
+            Ok(v) if spec.undoable && outermost && !Arc::ptr_eq(&self.doc, &before.doc) => {
+                cmd::file_kind::refuse_breach(&before.doc, &self.doc, self.standard_parts_editable).map(|()| v)
+            }
+            r => r,
+        };
         // Cancelled while it ran: no result, even one finished before the cancel came in, and
         // the design goes back as it was (solidcore#3247). Opening, starting or recovering a
         // design (which replaces the session) keeps its own Cancel: the features not yet built
@@ -4880,6 +4893,7 @@ impl Session {
             },
             plugin_forms_interactive: self.plugin_forms_interactive,
             param_check: self.param_check,
+            standard_parts_editable: self.standard_parts_editable,
             easyprint_upload: self.easyprint_upload.clone(),
             keep_print_faces: self.keep_print_faces,
             appearance_library: self.appearance_library.clone(),
@@ -6161,6 +6175,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         name,
         units,
         certify_geometry,
+        kind,
         metadata,
         params,
         text_params,
@@ -6217,6 +6232,7 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         && *name == b.name
         && *units == b.units
         && *certify_geometry == b.certify_geometry
+        && *kind == b.kind
         && *metadata == b.metadata
         && *params == b.params
         && *text_params == b.text_params

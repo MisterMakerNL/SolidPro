@@ -1171,23 +1171,10 @@ impl FileKinds {
     }
 }
 
-/// The tags file names get, as Preferences › Design › File kinds sets them.
-pub fn kind_tags(p: &Prefs) -> solidcraft_engine::doc::file_kind::KindTags {
-    solidcraft_engine::doc::file_kind::KindTags { part: p.part_tag.clone(), assembly: p.assembly_tag.clone(), drawing: p.drawing_tag.clone() }
-}
-
-/// Save As names parts and assemblies with the preferred tags from now on. Tags that can't be
-/// used (half typed in Preferences, or a hand edit) leave the ones in use as they are; the page
-/// says why. Runs every frame, so it only writes when the tags changed.
-pub fn apply_kind_tags(p: &Prefs) {
-    use solidcraft_engine::cmd::file_kind as kinds;
-    let wanted = kind_tags(p);
-    if kinds::kind_tags() != wanted
-        && kinds::kind_tags_problem(&wanted).is_none()
-        && let Err(e) = kinds::set_kind_tags(wanted)
-    {
-        log::warn!("preferences: file kind tags: {e}");
-    }
+/// Standard parts may be edited in the open design as Preferences › Design › File kinds says
+/// (#22732): the engine refuses every change to one while this is off.
+pub fn apply_standard_parts(app: &mut SolveApp) {
+    app.session.standard_parts_editable = app.preferences.allow_editing_standard_parts;
 }
 
 /// How the offer to stand a file up is made when its header names no program known to save Y up
@@ -2472,7 +2459,7 @@ pub fn apply(app: &mut SolveApp, ctx: &egui::Context) {
     apply_file_limits(&app.preferences);
     apply_sketch_limit(&app.preferences);
     apply_tolerance_heal(&app.preferences);
-    apply_kind_tags(&app.preferences);
+    apply_standard_parts(app);
     // The viewport's display quality (an unknown saved value draws at Normal).
     let quality = solidcraft_engine::doc::display_quality::DisplayQuality::parse(&app.preferences.display_quality).unwrap_or_default();
     solidcraft_engine::doc::display_quality::set_current(quality);
@@ -5113,14 +5100,6 @@ fn prepare_preferences(
             }
         }
     }
-    // Tags Save As can't use are refused, naming why (#22732).
-    if (new.part_tag != app.preferences.part_tag
-        || new.assembly_tag != app.preferences.assembly_tag
-        || new.drawing_tag != app.preferences.drawing_tag)
-        && let Some(problem) = solidcraft_engine::cmd::file_kind::kind_tags_problem(&kind_tags(&new))
-    {
-        return Err(format!("`part_tag`, `assembly_tag` and `drawing_tag`: {problem}"));
-    }
     if new.max_step_file_mb != app.preferences.max_step_file_mb || new.max_design_file_mb != app.preferences.max_design_file_mb {
         let mb = solidcraft_engine::io::limits::MB;
         let wanted = solidcraft_engine::io::limits::FileLimits {
@@ -5247,7 +5226,7 @@ fn apply_preferences(app: &mut SolveApp, new: Prefs, p: &serde_json::Value) -> R
     apply_file_limits(&app.preferences);
     apply_sketch_limit(&app.preferences);
     apply_tolerance_heal(&app.preferences);
-    apply_kind_tags(&app.preferences);
+    apply_standard_parts(app);
     if units_changed {
         default_units_changed(app);
     }
@@ -11430,45 +11409,31 @@ mod tests {
         h.call("ui.prefs", json!({"button": "cancel"}));
     }
 
-    /// #22732: Preferences › Design › File kinds starts at Hybrid only with `_prt` and `_asm` after
-    /// the name. Parts and assemblies shows the tags; tags Save As can use reach it, and ones it
-    /// can't are refused, naming why. Design's Restore Defaults puts it all back.
+    /// #22732: Preferences › Design › File kinds starts at Hybrid only, with standard parts
+    /// protected. Turning on editing standard parts reaches the open design's session; the
+    /// checkbox shows on the page with the file kinds; Design's Restore Defaults puts it all back.
     #[test]
-    fn file_kinds_and_their_tags_reach_save_as_and_refuse_what_a_file_name_cannot_hold() {
+    fn file_kinds_and_standard_part_editing_reach_the_session() {
         use serde_json::json;
-        // The tags Save As uses are the process's, which tests running beside this one set too: read
-        // what the preferences give it ([`super::kind_tags`]), which `apply_kind_tags` hands on.
-        let kind_tags = |h: &crate::scenario::Harness| super::kind_tags(&h.app.preferences);
-        use solidcraft_engine::doc::file_kind::{FileKind, NameTag, TagPosition};
         let mut h = crate::scenario::Harness::new();
         assert_eq!(h.app.preferences.file_kinds, super::FileKinds::Hybrid);
-        assert_eq!(
-            (h.app.preferences.part_tag.clone(), h.app.preferences.assembly_tag.clone()),
-            (FileKind::Part.default_tag(), FileKind::Assembly.default_tag())
-        );
+        assert!(!h.app.preferences.allow_editing_standard_parts);
+        h.frames(1);
+        assert!(!h.app.session.standard_parts_editable, "standard parts start protected");
 
-        let out = h.call("ui.prefs", json!({"file_kinds": "parts_and_assemblies", "part_tag": {"text": "PRT-", "position": "prefix"}}));
+        let out = h.call("ui.prefs", json!({"file_kinds": "parts_and_assemblies", "allow_editing_standard_parts": true}));
         assert_eq!(out["result"]["file_kinds"], "parts_and_assemblies", "{out}");
-        assert_eq!(kind_tags(&h).part, NameTag { text: "PRT-".into(), position: TagPosition::Prefix });
-        assert_eq!(kind_tags(&h).file_stem(Some(FileKind::Part), "bracket"), "PRT-bracket");
-        for bad in [
-            json!({"part_tag": {"text": "", "position": "suffix"}}),
-            json!({"assembly_tag": {"text": "a.b", "position": "suffix"}}),
-            json!({"assembly_tag": {"text": "prt-", "position": "prefix"}}),
-        ] {
-            let out = h.call("ui.prefs", bad.clone());
-            assert!(out["error"].as_str().is_some_and(|e| e.contains("part_tag")), "{bad}: {out}");
-        }
-        assert_eq!(kind_tags(&h).part.text, "PRT-", "a refused tag changes nothing");
+        h.frames(1);
+        assert!(h.app.session.standard_parts_editable, "the setting reaches the session");
 
         h.call("ui.prefs", json!({"open": "Design"}));
         h.frames(2);
         super::reveal_preference(&mut h, "prefs:file_kinds");
-        assert!(crate::scenario::rect_of("prefs:part_tag").is_some() && crate::scenario::rect_of("prefs:assembly_tag_position").is_some());
+        assert!(crate::scenario::rect_of("prefs:allow_editing_standard_parts").is_some());
         h.call("ui.prefs", json!({"button": "defaults"}));
         h.frames(1);
         assert_eq!(h.app.preferences.file_kinds, super::FileKinds::Hybrid);
-        assert_eq!(kind_tags(&h).part, FileKind::Part.default_tag(), "the defaults reach Save As again");
+        assert!(!h.app.session.standard_parts_editable, "the defaults protect standard parts again");
         h.call("ui.prefs", json!({"button": "cancel"}));
     }
 

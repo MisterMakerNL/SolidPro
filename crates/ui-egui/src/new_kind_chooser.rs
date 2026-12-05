@@ -22,10 +22,13 @@ pub enum Choice {
 }
 
 /// The window's tiles, top to bottom, with each one's icon and handle.
-const CHOICES: [(Choice, &str, &str); 4] = [
+const CHOICES: [(Choice, &str, &str); 7] = [
     (Choice::Design(Some(FileKind::Part)), "box", "new_kind:part"),
     (Choice::Design(Some(FileKind::Assembly)), "component", "new_kind:assembly"),
     (Choice::Drawing, "drawing_base_view", "new_kind:drawing"),
+    (Choice::Design(Some(FileKind::SheetMetal)), "convert_sheet", "new_kind:sheet_metal"),
+    (Choice::Design(Some(FileKind::Weldment)), "frame_member", "new_kind:weldment"),
+    (Choice::Design(Some(FileKind::StandardPart)), "fastener", "new_kind:standard_part"),
     (Choice::Design(None), "new", "new_kind:hybrid"),
 ];
 
@@ -62,11 +65,11 @@ pub fn make(app: &mut SolveApp, choice: Choice) {
 }
 
 /// A new drawing file of the design file at `path`, in a new tab or the blank one: named after
-/// the design (`bracket_prt.sc` gives `bracket`, saved as `bracket_drw.sc`), linking it (Insert
+/// the design (`bracket.scprt` gives `bracket`, saved as `bracket.scdrw`), linking it (Insert
 /// Design), with a drawing of it open in Drawing. A step that fails says why on the status line
 /// and leaves what was made so far, which Undo or closing the tab takes back.
 pub fn make_drawing(app: &mut SolveApp, path: &str) {
-    let (name, existing) = drawing_named_for(app, path);
+    let (name, existing) = drawing_named_for(path);
     if let Some(drawing) = existing {
         app.existing_drawing = Some((path.to_string(), drawing));
         return;
@@ -74,14 +77,12 @@ pub fn make_drawing(app: &mut SolveApp, path: &str) {
     make_drawing_now(app, path, &name);
 }
 
-/// The name a drawing of the design file at `path` gets (`bracket` for `bracket_prt.sc`), and the
-/// drawing file of that name beside it (`bracket_drw.sc`) when there already is one.
-fn drawing_named_for(app: &SolveApp, path: &str) -> (String, Option<String>) {
+/// The name a drawing of the design file at `path` gets (`bracket` for `bracket.scprt`), and the
+/// drawing file of that name beside it (`bracket.scdrw`) when there already is one.
+fn drawing_named_for(path: &str) -> (String, Option<String>) {
     let file = std::path::Path::new(path);
-    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let tags = crate::prefs::kind_tags(&app.preferences);
-    let name = tags.name_in(tags.kind_of(&stem), &stem).to_string();
-    let drawing = file.with_file_name(format!("{}.{}", tags.file_stem(Some(FileKind::Drawing), &name), solidcraft_engine::io::DESIGN_EXT));
+    let name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let drawing = file.with_file_name(format!("{name}.{}", FileKind::Drawing.extension()));
     let existing = (drawing != file && drawing.is_file()).then(|| drawing.to_string_lossy().into_owned());
     (name, existing)
 }
@@ -114,7 +115,7 @@ fn show_existing(app: &mut SolveApp, ctx: &egui::Context) {
             app.open_chosen_file(&drawing);
         }
         ui_kit::Action::Apply => {
-            let (name, _) = drawing_named_for(app, &design);
+            let (name, _) = drawing_named_for(&design);
             make_drawing_now(app, &design, &name);
         }
         _ => {}
@@ -161,6 +162,15 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 Choice::Design(Some(FileKind::Part)) => (tr!(app, "ui.design_properties.kind_part"), tr!(app, "home.new_part_hint"), true),
                 Choice::Design(Some(FileKind::Assembly)) => {
                     (tr!(app, "ui.design_properties.kind_assembly"), tr!(app, "home.new_assembly_hint"), true)
+                }
+                Choice::Design(Some(FileKind::SheetMetal)) => {
+                    (tr!(app, "ui.design_properties.kind_sheet_metal"), tr!(app, "new_kind.sheet_metal_hint"), true)
+                }
+                Choice::Design(Some(FileKind::Weldment)) => {
+                    (tr!(app, "ui.design_properties.kind_weldment"), tr!(app, "new_kind.weldment_hint"), true)
+                }
+                Choice::Design(Some(FileKind::StandardPart)) => {
+                    (tr!(app, "ui.design_properties.kind_standard_part"), tr!(app, "new_kind.standard_part_hint"), true)
                 }
                 Choice::Design(None) => (tr!(app, "ui.design_properties.kind_hybrid"), tr!(app, "new_kind.hybrid_hint"), true),
                 Choice::Drawing | Choice::Design(Some(FileKind::Drawing)) => {
@@ -219,7 +229,14 @@ mod tests {
     /// a new tab, and Cancel makes nothing.
     #[test]
     fn new_asks_for_the_kind_with_parts_and_assemblies() {
-        for (handle, kind) in [("new_kind:part", Some(FileKind::Part)), ("new_kind:assembly", Some(FileKind::Assembly)), ("new_kind:hybrid", None)] {
+        for (handle, kind) in [
+            ("new_kind:part", Some(FileKind::Part)),
+            ("new_kind:assembly", Some(FileKind::Assembly)),
+            ("new_kind:sheet_metal", Some(FileKind::SheetMetal)),
+            ("new_kind:weldment", Some(FileKind::Weldment)),
+            ("new_kind:standard_part", Some(FileKind::StandardPart)),
+            ("new_kind:hybrid", None),
+        ] {
             let mut h = Harness::new();
             h.app.preferences.file_kinds = FileKinds::PartsAndAssemblies;
             h.app.run("solid.box", serde_json::json!({"length": 10, "width": 10, "height": 10})).unwrap();
@@ -247,7 +264,7 @@ mod tests {
     fn drawing_makes_a_drawing_file_that_links_the_picked_design() {
         let folder = std::env::temp_dir().join(format!("sc-new-drawing-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let part = folder.join("bracket_prt.sc");
+        let part = folder.join("bracket.scprt");
         let mut h = Harness::new();
         h.app.run("file.new", serde_json::json!({"name": "bracket", "kind": "part"})).unwrap();
         h.app.run("solid.box", serde_json::json!({"length": 40, "width": 20, "height": 5})).unwrap();
@@ -261,7 +278,7 @@ mod tests {
         assert!(doc.kind_breaches().is_empty());
         assert!(h.app.session.open_drawing.is_some(), "a drawing of it is open");
         assert!(crate::drawing_workspace::active(&h.app), "in the Drawing workspace");
-        assert_eq!(crate::prefs::kind_tags(&h.app.preferences).file_stem(doc.kind, &doc.name), "bracket_drw");
+        assert_eq!(solidcraft_engine::cmd::file_kind::extension(doc), "scdrw");
         let refused = h.app.run("solid.box", serde_json::json!({"length": 1, "width": 1, "height": 1})).unwrap_err();
         assert!(refused.contains("linked parts"), "{refused}");
         let _ = std::fs::remove_dir_all(&folder);
@@ -274,7 +291,7 @@ mod tests {
     fn new_drawing_makes_a_drawing_file_linking_the_saved_part() {
         let folder = std::env::temp_dir().join(format!("sc-new-drawing-menu-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let part = folder.join("plate_prt.sc");
+        let part = folder.join("plate.scprt");
         let mut h = Harness::new();
         h.app.home.open = false;
         h.app.preferences.file_kinds = FileKinds::PartsAndAssemblies;
@@ -301,7 +318,7 @@ mod tests {
     fn a_drawing_file_already_beside_the_part_is_offered_to_open() {
         let folder = std::env::temp_dir().join(format!("sc-existing-drawing-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let (part, drawing) = (folder.join("bracket_prt.sc"), folder.join("bracket_drw.sc"));
+        let (part, drawing) = (folder.join("bracket.scprt"), folder.join("bracket.scdrw"));
         let mut h = Harness::new();
         h.app.home.open = false;
         h.app.preferences.file_kinds = FileKinds::PartsAndAssemblies;
@@ -336,7 +353,7 @@ mod tests {
         }
         h.frames(2);
         let opened = h.app.session.path.clone().unwrap_or_default();
-        assert!(opened.ends_with("bracket_drw.sc"), "the drawing file is open: {opened}");
+        assert!(opened.ends_with("bracket.scdrw"), "the drawing file is open: {opened}");
         assert_eq!(h.app.session.doc.kind, Some(FileKind::Drawing));
         let _ = std::fs::remove_dir_all(&folder);
     }

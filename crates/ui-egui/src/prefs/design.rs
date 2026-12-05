@@ -20,9 +20,6 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         "prefs.designs_folder",
         "prefs.exports_folder",
         "prefs.file_kinds.new_designs",
-        "prefs.file_kinds.part_tag",
-        "prefs.file_kinds.assembly_tag",
-        "prefs.file_kinds.drawing_tag",
     ]
     .into_iter()
     .map(|id| ui_kit::ContentWidth::label(ui, app.tr_by_id(id)))
@@ -389,12 +386,10 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     });
 }
 
-/// The file name exports offer (`export_name`), with the name it gives the open design.
 /// File kinds (#22732): whether File › New makes hybrid designs only (the default, as before) or
-/// parts and assemblies too, and the tag each kind's file name gets. The tags show only when
-/// parts and assemblies are on; a tag Save As can't use says why and is not used.
+/// parts, assemblies, drawings, sheet metal parts, weldments and standard parts too, each saved
+/// as its own file type; and whether standard parts may be edited (off: they are protected).
 fn file_kinds(app: &mut SolveApp, ui: &mut egui::Ui, label_width: f32) {
-    use solidcraft_engine::doc::file_kind::{FileKind, TagPosition};
     let t = Tokens::get();
     ui_kit::settings_section(ui, "file_kinds", tr!(app, "prefs.file_kinds"), |ui| {
         ui_kit::settings_form(ui, label_width, |ui| {
@@ -409,63 +404,19 @@ fn file_kinds(app: &mut SolveApp, ui: &mut egui::Ui, label_width: f32) {
                     }
                 });
             });
-            if app.preferences.file_kinds != FileKinds::PartsAndAssemblies {
-                return;
-            }
-            let places = [TagPosition::Suffix, TagPosition::Prefix];
-            for kind in FileKind::ALL {
-                let (label, handle) = match kind {
-                    FileKind::Part => (tr!(app, "prefs.file_kinds.part_tag"), "part_tag"),
-                    FileKind::Assembly => (tr!(app, "prefs.file_kinds.assembly_tag"), "assembly_tag"),
-                    FileKind::Drawing => (tr!(app, "prefs.file_kinds.drawing_tag"), "drawing_tag"),
-                };
-                let after = tr!(app, "prefs.file_kinds.after_name").to_string();
-                let before = tr!(app, "prefs.file_kinds.before_name").to_string();
-                let tag = match kind {
-                    FileKind::Part => &mut app.preferences.part_tag,
-                    FileKind::Assembly => &mut app.preferences.assembly_tag,
-                    FileKind::Drawing => &mut app.preferences.drawing_tag,
-                };
-                ui_kit::row(ui, label, |ui| {
-                    ui_kit::settings_control_width(ui, t.space_24 * 4.0, |ui| {
-                        let (_, response) = ui_kit::text_field_reserving(ui, &mut tag.text, "", 0.0);
-                        crate::scenario::publish_target(&format!("prefs:{handle}"), response.rect);
-                    });
-                    ui_kit::settings_control_width(ui, t.space_24 * 6.0, |ui| {
-                        let mut selected = places.iter().position(|p| *p == tag.position).unwrap_or(0);
-                        let response = ui_kit::dropdown(ui, &format!("pref_{handle}_position"), &mut selected, &[after.as_str(), before.as_str()]);
-                        crate::scenario::publish_target(&format!("prefs:{handle}_position"), response.rect);
-                        if let Some(place) = places.get(selected) {
-                            tag.position = *place;
-                        }
-                    });
-                });
-            }
         });
-        if app.preferences.file_kinds != FileKinds::PartsAndAssemblies {
-            return;
-        }
-        let tags = kind_tags(&app.preferences);
-        match solidcraft_engine::cmd::file_kind::kind_tags_problem(&tags) {
-            Some(problem) => {
-                ui_kit::text(ui, &tr!("prefs.file_kinds.tag_problem", problem = &problem), ui_kit::Text::Report("file_kinds", true));
-            }
-            None => {
-                let part = tags.file_stem(Some(FileKind::Part), "bracket");
-                let assembly = tags.file_stem(Some(FileKind::Assembly), "gearbox");
-                let drawing = tags.file_stem(Some(FileKind::Drawing), "bracket");
-                let sample = tr!(
-                    "prefs.file_kinds.sample",
-                    part = &format!("{part}.sc"),
-                    assembly = &format!("{assembly}.sc"),
-                    drawing = &format!("{drawing}.sc")
-                );
-                ui_kit::text(ui, &sample, ui_kit::Text::Hint("file_kinds"));
-            }
+        ui.horizontal_wrapped(|ui| {
+            let response =
+                setting::allow_editing_standard_parts(app, ui).backing_on_hover_text(tr!(app, "prefs.file_kinds.allow_editing_standard_parts_help"));
+            crate::scenario::publish_target("prefs:allow_editing_standard_parts", response.rect);
+        });
+        if app.preferences.file_kinds == FileKinds::PartsAndAssemblies {
+            ui_kit::text(ui, tr!(app, "prefs.file_kinds.file_types"), ui_kit::Text::Hint("file_kinds"));
         }
     });
 }
 
+/// The file name exports offer (`export_name`), with the name it gives the open design.
 fn export_name(app: &mut SolveApp, ui: &mut egui::Ui, label_width: f32) {
     ui_kit::settings_section(ui, "export_name", tr!(app, "prefs.export"), |ui| {
         ui_kit::settings_form(ui, label_width, |ui| {

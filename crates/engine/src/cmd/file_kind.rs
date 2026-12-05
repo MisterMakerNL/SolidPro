@@ -1,5 +1,6 @@
-//! File kinds (#22732): a design that is a part or an assembly holds only what its kind may hold
-//! (`solidcraft_doc::file_kind`).
+//! File kinds (#22732): a design that says what it is (a part, an assembly, a drawing, a sheet
+//! metal part, a weldment or a standard part) holds only what its kind may hold
+//! (`solidcraft_doc::file_kind`), and is saved as its kind's file type.
 //!
 //! Two checks keep it so:
 //! - [`refusal`] greys out, with the reason as the tooltip, the commands whose job is to add what
@@ -8,12 +9,13 @@
 //! - [`refuse_breach`] runs after every undoable command and refuses one that left the design
 //!   holding something new its kind may not, whatever the command was (a paste, a plugin, a
 //!   script). The refused command leaves the design as it was.
-
-use std::sync::RwLock;
+//!
+//! A standard part is protected: unless the session allows editing standard parts, every command
+//! that would change it is greyed out, and any change is refused.
 
 use serde_json::Value;
 use solidcraft_doc::Document;
-use solidcraft_doc::file_kind::{FileKind, KindBreach, KindTags};
+use solidcraft_doc::file_kind::{FileKind, KindBreach};
 
 use super::CommandSpec;
 use crate::params::bad;
@@ -27,7 +29,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new("document.kind", "Desig
     .icon("settings")
     .contract(&KIND_CONTRACT)
     .output(output_schema_for::<DocumentKindResult>)
-    .params("kind: part|assembly|drawing|hybrid (a part holds no components; an assembly makes no bodies of its own; a drawing holds only linked designs (Insert Design), their placements and its drawings; a hybrid design holds anything) → kind, file_stem")];
+    .params("kind: part|assembly|drawing|sheet_metal|weldment|standard_part|hybrid (a part holds no components; an assembly makes no bodies of its own; a drawing holds only linked designs (Insert Design), their placements and its drawings; a sheet metal part holds part and sheet metal features; a weldment holds what an assembly holds and makes bodies only from weldment features; a standard part is a part protected from edits; a hybrid design holds anything) → kind, file_stem, extension")];
 
 /// The id of a design without a kind.
 const HYBRID: &str = "hybrid";
@@ -38,6 +40,12 @@ const PART_REFUSES: &str = "Parts can't hold components. Make an assembly for th
 const ASSEMBLY_REFUSES: &str = "Assemblies can't make bodies. Make a part and insert it.";
 /// Why a drawing refuses the commands that add a model of its own.
 const DRAWING_REFUSES: &str = "Drawings hold only linked parts. Insert a saved design instead.";
+/// Why a sheet metal part refuses the weldment commands.
+const SHEET_METAL_REFUSES: &str = "Sheet metal parts hold no weldment features. Make a weldment for this.";
+/// Why a weldment refuses the commands that make other bodies.
+const WELDMENT_REFUSES: &str = "Weldments make bodies only from frame members, plates and gussets. Make a part and insert it.";
+/// Why a standard part refuses every change while editing standard parts is off.
+const STANDARD_PART_REFUSES: &str = "Standard parts are protected. Turn on Allow editing standard parts in Preferences to change one.";
 
 /// Commands that add a component that is not a linked design: greyed out in a drawing, which
 /// holds linked designs only (Insert Design).
@@ -52,6 +60,21 @@ const ADD_OWN_COMPONENTS: &[&str] = &[
     "gear.insert",
     "parts.fastener",
     "parts.insert",
+];
+
+/// The weldment commands: what a weldment makes its bodies with, and what a sheet metal part
+/// refuses. A command id ending in `.` stands for every command it starts.
+const WELDMENT_COMMANDS: &[&str] = &[
+    "frame.cope",
+    "frame.end_cap",
+    "frame.end_plate",
+    "frame.gusset",
+    "frame.member",
+    "frame.multi_trim",
+    "frame.plate",
+    "frame.remove_member",
+    "frame.rotate_member",
+    "frame.trim",
 ];
 
 /// Commands whose job is to add a component, a placement or a joint: greyed out in a part.
@@ -128,26 +151,37 @@ fn listed(list: &[&str], id: &str) -> bool {
     list.iter().any(|entry| if entry.ends_with('.') { id.starts_with(entry) } else { *entry == id })
 }
 
+/// Does `spec` change the design: an undoable command with edit authority?
+fn changes_design(spec: &CommandSpec) -> bool {
+    spec.undoable && spec.effect == craft_plugin::Effect::Edit
+}
+
 /// Why this design's kind refuses `spec`, as the greyed-out command's tooltip says it: none for a
 /// hybrid design, or for a command the kind allows.
 pub(crate) fn refusal(s: &Session, spec: &CommandSpec) -> Option<&'static str> {
+    let makes_bodies = listed(MAKE_BODIES, spec.id) && !READ_ONLY.contains(&spec.id);
     match s.doc.kind? {
-        FileKind::Part => listed(ADD_COMPONENTS, spec.id).then_some(PART_REFUSES),
-        FileKind::Assembly => {
-            let makes = listed(MAKE_BODIES, spec.id) && !READ_ONLY.contains(&spec.id);
-            (makes && !s.doc.is_part_component(s.active_component)).then_some(ASSEMBLY_REFUSES)
+        FileKind::StandardPart if !s.standard_parts_editable && changes_design(spec) => Some(STANDARD_PART_REFUSES),
+        FileKind::Part | FileKind::StandardPart => listed(ADD_COMPONENTS, spec.id).then_some(PART_REFUSES),
+        FileKind::SheetMetal if listed(WELDMENT_COMMANDS, spec.id) => Some(SHEET_METAL_REFUSES),
+        FileKind::SheetMetal => listed(ADD_COMPONENTS, spec.id).then_some(PART_REFUSES),
+        FileKind::Assembly => (makes_bodies && !s.doc.is_part_component(s.active_component)).then_some(ASSEMBLY_REFUSES),
+        FileKind::Weldment => {
+            let other = makes_bodies && !listed(WELDMENT_COMMANDS, spec.id);
+            (other && !s.doc.is_part_component(s.active_component)).then_some(WELDMENT_REFUSES)
         }
-        FileKind::Drawing => {
-            let models = listed(ADD_OWN_COMPONENTS, spec.id) || (listed(MAKE_BODIES, spec.id) && !READ_ONLY.contains(&spec.id));
-            models.then_some(DRAWING_REFUSES)
-        }
+        FileKind::Drawing => (listed(ADD_OWN_COMPONENTS, spec.id) || makes_bodies).then_some(DRAWING_REFUSES),
     }
 }
 
-/// Refuse a change that leaves the design holding something new its kind may not, naming it. What
-/// the design held before (a damaged file, or one a newer SolidCraft wrote) is left as it is, so
-/// such a design can still be edited and cleaned up.
-pub(crate) fn refuse_breach(before: &Document, after: &Document) -> Result<()> {
+/// Refuse a change that leaves the design holding something new its kind may not, naming it, or
+/// any change to a standard part while `standard_parts_editable` is off. What the design held
+/// before (a damaged file, or one a newer release wrote) is left as it is, so such a design can
+/// still be edited and cleaned up.
+pub(crate) fn refuse_breach(before: &Document, after: &Document, standard_parts_editable: bool) -> Result<()> {
+    if before.kind == Some(FileKind::StandardPart) && !standard_parts_editable {
+        return Err(EngineError::Other(STANDARD_PART_REFUSES.into()));
+    }
     if after.kind.is_none() {
         return Ok(());
     }
@@ -161,15 +195,13 @@ pub(crate) fn refuse_breach(before: &Document, after: &Document) -> Result<()> {
 
 fn breach_message(doc: &Document, breach: &KindBreach) -> String {
     let name = doc.kind_breach_name(breach);
-    if doc.kind == Some(FileKind::Drawing) {
-        return match breach {
-            KindBreach::Component(_) => format!("{DRAWING_REFUSES} (`{name}` is not linked)"),
-            KindBreach::Feature(_) => format!("{DRAWING_REFUSES} (`{name}` makes a body)"),
-        };
-    }
-    match breach {
-        KindBreach::Component(_) => format!("{PART_REFUSES} (`{name}` is a component)"),
-        KindBreach::Feature(_) => format!("{ASSEMBLY_REFUSES} (`{name}` makes a body)"),
+    match (doc.kind, breach) {
+        (Some(FileKind::Drawing), KindBreach::Component(_)) => format!("{DRAWING_REFUSES} (`{name}` is not linked)"),
+        (Some(FileKind::Drawing), KindBreach::Feature(_)) => format!("{DRAWING_REFUSES} (`{name}` makes a body)"),
+        (Some(FileKind::SheetMetal), KindBreach::Feature(_)) => format!("{SHEET_METAL_REFUSES} (`{name}` is a weldment feature)"),
+        (Some(FileKind::Weldment), KindBreach::Feature(_)) => format!("{WELDMENT_REFUSES} (`{name}` makes a body)"),
+        (_, KindBreach::Component(_)) => format!("{PART_REFUSES} (`{name}` is a component)"),
+        (_, KindBreach::Feature(_)) => format!("{ASSEMBLY_REFUSES} (`{name}` makes a body)"),
     }
 }
 
@@ -183,12 +215,17 @@ pub(crate) fn parse_kind(cmd: &str, id: &str) -> Result<Option<FileKind>> {
     if id.trim().eq_ignore_ascii_case(HYBRID) {
         return Ok(None);
     }
-    FileKind::parse(id).map(Some).ok_or_else(|| bad(cmd, format!("kind must be part, assembly, drawing or hybrid, not `{id}`")))
+    FileKind::parse(id)
+        .map(Some)
+        .ok_or_else(|| bad(cmd, format!("kind must be part, assembly, drawing, sheet_metal, weldment, standard_part or hybrid, not `{id}`")))
 }
 
 fn document_kind(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "document.kind";
-    let id = p.get("kind").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`kind` must be part, assembly, drawing or hybrid"))?;
+    let id = p
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad(cmd, "`kind` must be part, assembly, drawing, sheet_metal, weldment, standard_part or hybrid"))?;
     let kind = parse_kind(cmd, id)?;
     if s.doc.kind != kind {
         let mut probe = (*s.doc).clone();
@@ -198,6 +235,7 @@ fn document_kind(s: &mut Session, p: &Value) -> Result<Value> {
             let what = match breach {
                 KindBreach::Component(_) if kind == Some(FileKind::Drawing) => format!("`{name}` is not a linked design"),
                 KindBreach::Component(_) => format!("it holds the component `{name}`"),
+                KindBreach::Feature(_) if kind == Some(FileKind::SheetMetal) => format!("`{name}` is a weldment feature"),
                 KindBreach::Feature(_) => format!("`{name}` makes a body"),
             };
             // The call is right; the design is what can't be that kind: said plainly, not as a
@@ -206,7 +244,12 @@ fn document_kind(s: &mut Session, p: &Value) -> Result<Value> {
         }
         s.doc_mut().kind = kind;
     }
-    let reply = DocumentKindResult { kind: kind_id(kind).to_string(), file_stem: file_stem(&s.doc), param_warnings: Vec::new() };
+    let reply = DocumentKindResult {
+        kind: kind_id(kind).to_string(),
+        file_stem: file_stem(&s.doc),
+        extension: solidcraft_doc::file_kind::extension_of(kind).to_string(),
+        param_warnings: Vec::new(),
+    };
     serde_json::to_value(reply).map_err(|e| bad(cmd, e.to_string()))
 }
 
@@ -215,53 +258,22 @@ fn article(kind: Option<FileKind>) -> &'static str {
         Some(FileKind::Part) => "a part",
         Some(FileKind::Assembly) => "an assembly",
         Some(FileKind::Drawing) => "a drawing",
+        Some(FileKind::SheetMetal) => "a sheet metal part",
+        Some(FileKind::Weldment) => "a weldment",
+        Some(FileKind::StandardPart) => "a standard part",
         None => "a hybrid design",
     }
 }
 
-/// The tags file names get: the defaults until the host sets its own ([`set_kind_tags`]).
-static KIND_TAGS: RwLock<Option<KindTags>> = RwLock::new(None);
-
-/// The tag each kind's file names get.
-pub fn kind_tags() -> KindTags {
-    KIND_TAGS.read().ok().and_then(|tags| tags.clone()).unwrap_or_default()
-}
-
-/// Set the tag each kind's file names get (the app's settings). Refused, naming the problem, when
-/// a tag can't be in a file name or two kinds have the same tag in the same place.
-pub fn set_kind_tags(tags: KindTags) -> std::result::Result<(), String> {
-    if let Some(problem) = kind_tags_problem(&tags) {
-        return Err(problem);
-    }
-    let mut kept = KIND_TAGS.write().map_err(|_| "the tags could not be set".to_string())?;
-    *kept = Some(tags);
-    Ok(())
-}
-
-/// Why [`set_kind_tags`] would refuse these tags, naming the kind: a tag that can't be in a file
-/// name, or the same tag in the same place for two kinds. None when they can be used.
-pub fn kind_tags_problem(tags: &KindTags) -> Option<String> {
-    for kind in FileKind::ALL {
-        if let Some(problem) = tags.get(kind).problem() {
-            return Some(format!("{}: {problem}", kind.id()));
-        }
-    }
-    // Two kinds with one tag in one place would make one file name read as either kind.
-    let all = FileKind::ALL;
-    all.iter().enumerate().flat_map(|(i, a)| all.iter().skip(i + 1).map(move |b| (*a, *b))).find_map(|(a, b)| {
-        let (x, y) = (tags.get(a), tags.get(b));
-        (x.position == y.position && x.text.eq_ignore_ascii_case(&y.text)).then(|| format!("{} and {} can't have the same tag", a.id(), b.id()))
-    })
-}
-
-/// The file name, without folder or extension, the design's kind gives it.
+/// The file name, without folder or extension, Save As offers for the design: its name. Its kind
+/// shows in the file type ([`extension`]), not in the name.
 pub(crate) fn file_stem(doc: &Document) -> String {
-    kind_tags().file_stem(doc.kind, &doc.name)
+    doc.name.clone()
 }
 
-/// The design's name in a file stem it is saved as: the stem without its kind's tag.
-pub(crate) fn name_in_stem(kind: Option<FileKind>, stem: &str) -> String {
-    kind_tags().name_in(kind, stem).to_string()
+/// The file type the design's kind saves it as: `scprt` for a part, `sc` for a hybrid design.
+pub fn extension(doc: &Document) -> &'static str {
+    solidcraft_doc::file_kind::extension_of(doc.kind)
 }
 
 #[cfg(test)]

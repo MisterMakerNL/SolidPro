@@ -1,9 +1,12 @@
 use serde_json::Value;
 use solidcraft_derive::json;
 use solidcraft_doc::Document;
-use solidcraft_doc::file_kind::{FileKind, KindTags, NameTag, TagPosition};
+use solidcraft_doc::file_kind::FileKind;
 
-use super::{ADD_COMPONENTS, ADD_OWN_COMPONENTS, ASSEMBLY_REFUSES, DRAWING_REFUSES, MAKE_BODIES, PART_REFUSES, READ_ONLY};
+use super::{
+    ADD_COMPONENTS, ADD_OWN_COMPONENTS, ASSEMBLY_REFUSES, DRAWING_REFUSES, MAKE_BODIES, PART_REFUSES, READ_ONLY, SHEET_METAL_REFUSES,
+    STANDARD_PART_REFUSES, WELDMENT_COMMANDS, WELDMENT_REFUSES,
+};
 use crate::Session;
 use crate::cmd::find_command;
 
@@ -23,7 +26,7 @@ fn refusal(s: &Session, id: &str) -> Option<String> {
 
 #[test]
 fn every_listed_command_is_registered() {
-    for id in ADD_COMPONENTS.iter().chain(ADD_OWN_COMPONENTS).chain(READ_ONLY) {
+    for id in ADD_COMPONENTS.iter().chain(ADD_OWN_COMPONENTS).chain(WELDMENT_COMMANDS).chain(READ_ONLY) {
         assert!(find_command(id).is_some(), "{id} is not a command");
     }
     for entry in MAKE_BODIES {
@@ -48,7 +51,7 @@ fn file_new_makes_a_design_of_the_kind() {
 fn a_bad_kind_leaves_the_open_design_as_it_is() {
     let mut s = new_design("assembly");
     let err = s.execute("file.new", &json!({"name": "other", "kind": "sheet"})).unwrap_err().to_string();
-    assert!(err.contains("part, assembly, drawing or hybrid"), "{err}");
+    assert!(err.contains("part, assembly, drawing, sheet_metal, weldment, standard_part or hybrid"), "{err}");
     assert_eq!(s.doc.name, "bracket");
     assert_eq!(s.doc.kind, Some(FileKind::Assembly));
 }
@@ -135,37 +138,31 @@ fn setting_the_kind_is_one_undo_step() {
     assert_eq!(s.doc.kind, None);
 }
 
+/// Save As offers the design's name: the kind shows in the file type, not the name.
 #[test]
-fn save_as_offers_the_name_with_the_kind_tag() {
-    let s = new_design("part");
-    assert_eq!(s.save_as_name(), "bracket_prt");
-    let s = new_design("assembly");
-    assert_eq!(s.save_as_name(), "bracket_asm");
-    let s = new_design("hybrid");
-    assert_eq!(s.save_as_name(), "bracket");
+fn save_as_offers_the_name_and_the_kinds_file_type() {
+    for (kind, extension) in [
+        ("part", "scprt"),
+        ("assembly", "scasm"),
+        ("drawing", "scdrw"),
+        ("sheet_metal", "scsht"),
+        ("weldment", "scwld"),
+        ("standard_part", "scstd"),
+        ("hybrid", "sc"),
+    ] {
+        let s = new_design(kind);
+        assert_eq!(s.save_as_name(), "bracket", "{kind}");
+        assert_eq!(super::extension(&s.doc), extension, "{kind}");
+    }
 }
 
 #[test]
-fn document_kind_replies_the_file_stem() {
+fn document_kind_replies_the_name_and_file_type() {
     let mut s = new_design("hybrid");
     let reply = run(&mut s, "document.kind", json!({"kind": "part"}));
-    assert_eq!(reply["kind"], json!("part"));
-    assert_eq!(reply["file_stem"], json!("bracket_prt"));
+    assert_eq!((reply["kind"].clone(), reply["file_stem"].clone(), reply["extension"].clone()), (json!("part"), json!("bracket"), json!("scprt")));
     assert!(s.execute("document.kind", &json!({"kind": "sheet"})).is_err());
     assert!(s.execute("document.kind", &json!({})).is_err());
-}
-
-#[test]
-fn tags_that_clash_or_cant_be_in_a_file_name_are_refused() {
-    let tag = |text: &str, position| NameTag { text: text.to_string(), position };
-    let same = KindTags { part: tag("_x", TagPosition::Suffix), assembly: tag("_X", TagPosition::Suffix), ..KindTags::default() };
-    assert!(super::set_kind_tags(same).is_err());
-    let bad = KindTags { part: tag("a/b", TagPosition::Suffix), assembly: tag("_asm", TagPosition::Suffix), ..KindTags::default() };
-    assert!(super::set_kind_tags(bad).is_err());
-    let drawing_as_part = KindTags { drawing: tag("_PRT", TagPosition::Suffix), ..KindTags::default() };
-    let why = super::kind_tags_problem(&drawing_as_part).unwrap_or_default();
-    assert!(why.contains("part and drawing"), "{why}");
-    assert_eq!(super::kind_tags(), KindTags::default());
 }
 
 /// #22732: a drawing holds linked designs only. Making a body or a component of its own is greyed
@@ -187,7 +184,54 @@ fn a_drawing_greys_out_what_is_not_a_linked_design() {
     let err = s.execute("document.kind", &json!({"kind": "drawing"})).unwrap_err().to_string();
     assert!(err.contains("can't be a drawing") && err.contains("makes a body"), "{err}");
     assert_eq!(s.doc.kind, None);
-    let mut s = new_design("drawing");
-    let reply = run(&mut s, "document.kind", json!({"kind": "drawing"}));
-    assert_eq!(reply["file_stem"], json!("bracket_drw"));
+}
+
+/// A sheet metal part holds part and sheet metal features: components and weldment commands are
+/// greyed out with the reason; modelling and sheet metal commands are not.
+#[test]
+fn a_sheet_metal_part_greys_out_components_and_weldment_features() {
+    let s = new_design("sheet_metal");
+    for id in ["frame.member", "frame.gusset", "frame.trim"] {
+        let why = refusal(&s, id).unwrap_or_else(|| panic!("{id} is not greyed out"));
+        assert!(why.contains(SHEET_METAL_REFUSES), "{id}: {why}");
+    }
+    for id in ["component.create", "joint.create"] {
+        let why = refusal(&s, id).unwrap_or_else(|| panic!("{id} is not greyed out"));
+        assert!(why.contains(PART_REFUSES), "{id}: {why}");
+    }
+    for id in ["solid.box", "solid.extrude", "sheet.flange", "sheet.unfold", "sketch.create"] {
+        assert_eq!(refusal(&s, id), None, "{id} is what a sheet metal part does");
+    }
+}
+
+/// A weldment holds what an assembly holds and makes bodies from weldment features only.
+#[test]
+fn a_weldment_makes_bodies_only_from_weldment_features() {
+    let s = new_design("weldment");
+    for id in ["frame.member", "frame.gusset", "frame.end_cap", "component.insert_design", "joint.create"] {
+        assert_eq!(refusal(&s, id), None, "{id} is what a weldment does");
+    }
+    for id in ["solid.box", "solid.extrude", "sheet.flange"] {
+        let why = refusal(&s, id).unwrap_or_else(|| panic!("{id} is not greyed out"));
+        assert!(why.contains(WELDMENT_REFUSES), "{id}: {why}");
+    }
+}
+
+/// A standard part is protected: with editing standard parts off, its changing commands are
+/// greyed out with the reason and any change is refused, the design kept; with it on, it is
+/// edited as a part.
+#[test]
+fn a_standard_part_is_protected_unless_editing_is_allowed() {
+    let mut s = new_design("standard_part");
+    let why = refusal(&s, "solid.box").unwrap_or_else(|| panic!("solid.box is not greyed out"));
+    assert!(why.contains(STANDARD_PART_REFUSES), "{why}");
+    let err = s.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10})).unwrap_err().to_string();
+    assert!(err.contains("protected"), "{err}");
+    assert!(s.doc.features.is_empty(), "a refused change leaves the design as it was");
+    s.standard_parts_editable = true;
+    assert_eq!(refusal(&s, "solid.box"), None);
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10}));
+    assert_eq!(s.doc.features.len(), 1);
+    let why = refusal(&s, "component.create").unwrap_or_else(|| panic!("component.create is not greyed out"));
+    assert!(why.contains(PART_REFUSES), "an unlocked standard part is still a part: {why}");
 }

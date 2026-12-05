@@ -1125,6 +1125,9 @@ pub struct Session {
     /// How calls that break a command's parameter contract are treated (off by default). It
     /// belongs to the session, not the design, so it survives opening and starting designs.
     pub param_check: schema::ParamCheck,
+    /// Whether standard parts may be edited (SolidPro, #22732): off, a standard part refuses every
+    /// change. The host sets it from its preferences; it belongs to the session, not the design.
+    pub standard_parts_editable: bool,
     /// How the host uploads a model to EasyPrint (`file.open_in_easyprint`); `None`: it can't. It
     /// belongs to the session like `param_check`, so it survives opening and starting designs.
     pub easyprint_upload: Option<EasyPrintUpload>,
@@ -1875,6 +1878,7 @@ impl Session {
             plugin_state: plugin::AppState::for_process(),
             plugin_forms_interactive: false,
             param_check: schema::ParamCheck::Off,
+            standard_parts_editable: false,
             easyprint_upload: None,
             keep_print_faces: true,
             appearance_library: None,
@@ -4281,7 +4285,7 @@ impl Session {
         // something else (#22732).
         let r = match r {
             Ok(v) if spec.undoable && outermost && !Arc::ptr_eq(&self.doc, &before.doc) => {
-                cmd::file_kind::refuse_breach(&before.doc, &self.doc).map(|()| v)
+                cmd::file_kind::refuse_breach(&before.doc, &self.doc, self.standard_parts_editable).map(|()| v)
             }
             r => r,
         };
@@ -4889,6 +4893,7 @@ impl Session {
             },
             plugin_forms_interactive: self.plugin_forms_interactive,
             param_check: self.param_check,
+            standard_parts_editable: self.standard_parts_editable,
             easyprint_upload: self.easyprint_upload.clone(),
             keep_print_faces: self.keep_print_faces,
             appearance_library: self.appearance_library.clone(),

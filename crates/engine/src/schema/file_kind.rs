@@ -13,18 +13,21 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct DocumentKindParams {
-    /// `part`, `assembly`, `drawing` or `hybrid`.
+    /// `part`, `assembly`, `drawing`, `sheet_metal`, `weldment`, `standard_part` or `hybrid`.
     pub kind: String,
 }
 
 /// What `document.kind` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct DocumentKindResult {
-    /// The design's kind now: `part`, `assembly`, `drawing` or `hybrid`.
+    /// The design's kind now: `part`, `assembly`, `drawing`, `sheet_metal`, `weldment`,
+    /// `standard_part` or `hybrid`.
     pub kind: String,
-    /// The file name the design's kind gives it, without folder or extension: its name with the
-    /// kind's tag (`bracket_prt`), or its name for a hybrid design.
+    /// The file name Save As offers, without folder or extension: the design's name.
     pub file_stem: String,
+    /// The file type the design's kind saves it as, without the dot: `scprt`, `scasm`, `scdrw`,
+    /// `scsht`, `scwld`, `scstd`, or `sc` for a hybrid design.
+    pub extension: String,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,

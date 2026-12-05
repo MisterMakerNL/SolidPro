@@ -329,8 +329,24 @@ pub const DESIGN_EXT: &str = "sc";
 /// (docs/compatibility.md): such files still open everywhere a design opens, and Save keeps
 /// writing an opened file under its own name; new designs are saved as [`DESIGN_EXT`].
 pub const LEGACY_DESIGN_EXTS: [&str; 1] = ["solidcraft"];
-/// Every extension a design file may have, current first.
-pub const DESIGN_EXTS: [&str; 2] = [DESIGN_EXT, LEGACY_DESIGN_EXTS[0]];
+/// The file types of designs that say their kind (SolidPro, #22732): part, assembly, drawing,
+/// sheet metal, weldment and standard part, as `solidcraft_doc::file_kind::FileKind::extension`
+/// gives them. The same container as `.sc` inside; the kind saved in the design counts.
+pub const KIND_DESIGN_EXTS: [&str; 6] = ["scprt", "scasm", "scdrw", "scsht", "scwld", "scstd"];
+/// Every extension a design file may have: `.sc`, the kinds' file types, then older ones.
+pub const DESIGN_EXTS: [&str; 8] = [
+    DESIGN_EXT,
+    KIND_DESIGN_EXTS[0],
+    KIND_DESIGN_EXTS[1],
+    KIND_DESIGN_EXTS[2],
+    KIND_DESIGN_EXTS[3],
+    KIND_DESIGN_EXTS[4],
+    KIND_DESIGN_EXTS[5],
+    LEGACY_DESIGN_EXTS[0],
+];
+/// The extensions the design format reads: [`DESIGN_EXTS`] and plain JSON.
+pub const DESIGN_AND_JSON_EXTS: [&str; 9] =
+    [DESIGN_EXTS[0], DESIGN_EXTS[1], DESIGN_EXTS[2], DESIGN_EXTS[3], DESIGN_EXTS[4], DESIGN_EXTS[5], DESIGN_EXTS[6], DESIGN_EXTS[7], "json"];
 
 /// Is this extension (without the dot) one a design file may have (`sc` or a legacy one), any case?
 pub fn is_design_ext(ext: &str) -> bool {
@@ -3197,7 +3213,14 @@ mod tests {
         assert_eq!(Format::from_name("NEW.SC").unwrap(), Format::Design);
         assert!(!is_design_path("/d/old.SOLVECRAFT") && is_design_path("older.solidcraft") && is_design_path("new.sc") && !is_design_path("a.step"));
         assert_eq!(DESIGN_EXT, "sc");
-        assert_eq!(DESIGN_EXTS, ["sc", "solidcraft"], "new extension first, then every older one");
+        assert_eq!(
+            DESIGN_EXTS,
+            ["sc", "scprt", "scasm", "scdrw", "scsht", "scwld", "scstd", "solidcraft"],
+            "new extension first, then the kinds' file types, then every older one"
+        );
+        for kind in solidcraft_doc::file_kind::FileKind::ALL {
+            assert!(KIND_DESIGN_EXTS.contains(&kind.extension()) && is_design_path(&format!("a.{}", kind.extension())), "{kind:?}");
+        }
         assert!(read_stl(&[0u8; 10]).is_err());
         let mut fake = vec![0u8; 84];
         fake[80..84].copy_from_slice(&u32::MAX.to_le_bytes());

@@ -12173,7 +12173,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
                     app.status = None;
                     app.status_save_sc = false;
                     let name = app.session.save_as_name();
-                    crate::toolbar::save_as_named(app, &name, solidcraft_engine::io::DESIGN_EXT);
+                    crate::toolbar::save_as_named(app, &name, crate::toolbar::design_extension(app));
                 }
                 if report && toast.clicked == Some(0) {
                     app.status = None;

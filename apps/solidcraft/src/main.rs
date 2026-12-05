@@ -1257,14 +1257,15 @@ fn services(cc: &eframe::CreationContext<'_>, folder: &DialogFolder) -> Services
             Box::pin(async move { folder.answer_folder(future.await) })
         })),
         pick_save: Some(Box::new(move |name: &str, exts: &[&str]| {
-            let design = exts == [io::DESIGN_EXT, "json"];
+            // A design: its kind's file type (or `.sc`) and plain JSON (#22732).
+            let design = matches!(exts, [ext, "json"] if io::is_design_ext(ext));
             let kind = if design { DialogKind::Design } else { DialogKind::Export };
             let dialog = save_folder.start(kind, parent.clone()).set_file_name(name);
             let dialog = if design {
                 if name.ends_with(".json") {
-                    dialog.add_filter("Plain JSON design", &["json"]).add_filter("SolidCraft container", &[io::DESIGN_EXT])
+                    dialog.add_filter("Plain JSON design", &["json"]).add_filter("SolidPro design", &exts[..1])
                 } else {
-                    dialog.add_filter("SolidCraft container", &[io::DESIGN_EXT]).add_filter("Plain JSON design", &["json"])
+                    dialog.add_filter("SolidPro design", &exts[..1]).add_filter("Plain JSON design", &["json"])
                 }
             } else if exts.is_empty() {
                 // A folder named by the user (an SDF model): no filter, so nothing is appended.

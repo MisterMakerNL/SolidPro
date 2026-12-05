@@ -8,14 +8,14 @@
 macro_rules! design_preferences {
     ($next:ident $(, $rest:ident)* ; $($fields:tt)*) => {
         $next! { $($rest),* ; $($fields)*
+            /// Standard parts (`.scstd`, #22732) may be edited. Off by default: a standard part is
+            /// protected, its changing commands greyed out and any change refused.
+            allow_editing_standard_parts: bool = false, PAGE_DESIGN => check_id("prefs.file_kinds.allow_editing_standard_parts");
             angle_decimals: u8 = 1, PAGE_DESIGN;
             /// The template new drawings of an assembly start from: an assembly's built-in, by name (ISO A2
             /// when not set, or set to one this version doesn't have for an assembly), or a template
             /// file's path (#22120).
             assembly_drawing_template: String = template::default_for(true).into(), PAGE_DESIGN;
-            /// The tag an assembly's file name gets, and whether before or after the name (#22732):
-            /// `_asm` after it by default (`bracket_asm.sc`).
-            assembly_tag: solidcraft_engine::doc::file_kind::NameTag = solidcraft_engine::doc::file_kind::FileKind::Assembly.default_tag(), PAGE_DESIGN;
             /// Hovering an Origin plane, axis or point row in the Browser shows that item in the view,
             /// for the design's Origin and each part's, also while it is hidden (#15658): a hidden item
             /// shows only during the hover, its eye and saved visibility unchanged. Off: a hover lights
@@ -46,9 +46,6 @@ macro_rules! design_preferences {
             drawing_sheet_colour: String = "white".into(), PAGE_DESIGN;
             /// Where the Drawing workspace shows its sheet chooser.
             drawing_sheets_visibility: String = "multiple".into(), PAGE_DESIGN;
-            /// The tag a drawing's file name gets, and whether before or after the name (#22732):
-            /// `_drw` after it by default (`bracket_drw.sc`).
-            drawing_tag: solidcraft_engine::doc::file_kind::NameTag = solidcraft_engine::doc::file_kind::FileKind::Drawing.default_tag(), PAGE_DESIGN;
             /// The file name File › Export and Save As Mesh offer: `{design}` and `{body}` stand for the
             /// design's and the exported body's names (`export_name`). `{component}` names an explicitly
             /// exported component (otherwise the usual export name). Empty: the design name for the
@@ -126,9 +123,6 @@ macro_rules! design_preferences {
             /// The template new drawings of a part start from: a part's built-in, by name (ISO A3 when not set,
             /// or set to one this version doesn't have for a part), or a template file's path (#22120).
             part_drawing_template: String = template::default_for(false).into(), PAGE_DESIGN;
-            /// The tag a part's file name gets, and whether before or after the name (#22732): `_prt`
-            /// after it by default (`bracket_prt.sc`).
-            part_tag: solidcraft_engine::doc::file_kind::NameTag = solidcraft_engine::doc::file_kind::FileKind::Part.default_tag(), PAGE_DESIGN;
             /// Components pasted from another design (tab) go to the origin of the component they are
             /// pasted into, the first one's origin on it and the others kept where they are from it,
             /// each one's contents where they are from its own origin; a whole design copied and pasted

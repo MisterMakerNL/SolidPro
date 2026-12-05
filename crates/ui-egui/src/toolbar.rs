@@ -1083,14 +1083,20 @@ pub fn save_all(app: &mut SolveApp) {
     crate::save_job::start_all(app);
 }
 
+/// The file type the open design is saved as: its kind's (`bracket.scprt`, #22732), or `.sc`
+/// for a hybrid design.
+pub(crate) fn design_extension(app: &SolveApp) -> &'static str {
+    solidcraft_engine::cmd::file_kind::extension(&app.session.doc)
+}
+
 pub(crate) fn save_as(app: &mut SolveApp) {
-    save_as_with_extension(app, solidcraft_engine::io::DESIGN_EXT);
+    save_as_with_extension(app, design_extension(app));
 }
 
 /// Save As offering a copy's name ("Bracket copy"), so the file it is a copy of is kept.
 pub(crate) fn save_copy(app: &mut SolveApp) {
     let name = tr!("document.copy_name", name = &app.session.save_as_name());
-    save_as_named(app, &name, solidcraft_engine::io::DESIGN_EXT);
+    save_as_named(app, &name, design_extension(app));
 }
 
 /// Save As offers the open file's own name, not the name stored in the design (#8329).
@@ -1115,7 +1121,8 @@ pub(crate) fn save_as_named(app: &mut SolveApp, name: &str, extension: &str) {
         return;
     }
     let name = format!("{name}.{extension}");
-    app.pick_save(&name, &[solidcraft_engine::io::DESIGN_EXT, "json"], |app, path| {
+    let types = [design_extension(app), "json"];
+    app.pick_save(&name, &types, |app, path| {
         // A save under way answers a closing tab when it ends.
         if let Some(path) = path
             && {

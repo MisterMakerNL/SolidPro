@@ -2708,17 +2708,17 @@ fn default_name_for(name: &str, path: &str) -> Option<String> {
 /// a borrowed one — taken from the file it was saved as before (#1710), from a sample, or from
 /// a file that stored another design's name — follows a Save As to the new file's name, so
 /// after Save As the open design *is* the new file (#4907). A plain Save to the same file
-/// never renames. The kind's tag in the file's name is not part of the design's name: a part
-/// saved as `bracket_prt.sc` is named "bracket" (#22732).
-fn saved_name(kind: Option<FileKind>, name: &str, old_path: Option<&str>, path: &str, user_named: bool) -> Option<String> {
+/// never renames. A design's kind shows in the file type, not its name: a part saved as
+/// `bracket.scprt` is named "bracket" (#22732).
+fn saved_name(_kind: Option<FileKind>, name: &str, old_path: Option<&str>, path: &str, user_named: bool) -> Option<String> {
     if let Some(stem) = default_name_for(name, path) {
-        return Some(super::file_kind::name_in_stem(kind, &stem));
+        return Some(stem);
     }
     if user_named {
         return None;
     }
     let stem = |p: &str| std::path::Path::new(p).file_stem().map(|x| x.to_string_lossy().trim().to_string()).filter(|x| !x.is_empty());
-    let new = super::file_kind::name_in_stem(kind, &stem(path)?);
+    let new = stem(path)?;
     (old_path != Some(path) && name.trim() != new).then_some(new)
 }
 

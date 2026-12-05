@@ -1015,6 +1015,30 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
                 false,
                 FileAction::NewDrawingFile,
             ),
+            (
+                "home:new_sheet_metal",
+                "convert_sheet",
+                tr!(app, "home.new_sheet_metal"),
+                tr!(app, "new_kind.sheet_metal_hint").into(),
+                false,
+                FileAction::NewKind(FileKind::SheetMetal),
+            ),
+            (
+                "home:new_weldment",
+                "frame_member",
+                tr!(app, "home.new_weldment"),
+                tr!(app, "new_kind.weldment_hint").into(),
+                false,
+                FileAction::NewKind(FileKind::Weldment),
+            ),
+            (
+                "home:new_standard_part",
+                "fastener",
+                tr!(app, "home.new_standard_part"),
+                tr!(app, "new_kind.standard_part_hint").into(),
+                false,
+                FileAction::NewKind(FileKind::StandardPart),
+            ),
         ]
     } else {
         vec![
@@ -2047,7 +2071,19 @@ mod tests {
         assert_eq!(tiles(&h.app), ["home:new_mm", "home:new_inches", "home:open_tile", "home:import"]);
         let mut h = h;
         h.app.preferences.file_kinds = crate::prefs::FileKinds::PartsAndAssemblies;
-        assert_eq!(tiles(&h.app), ["home:new_part", "home:new_assembly", "home:new_drawing", "home:open_tile", "home:import"]);
+        assert_eq!(
+            tiles(&h.app),
+            [
+                "home:new_part",
+                "home:new_assembly",
+                "home:new_drawing",
+                "home:new_sheet_metal",
+                "home:new_weldment",
+                "home:new_standard_part",
+                "home:open_tile",
+                "home:import"
+            ]
+        );
     }
 
     /// #22732: New part and New assembly make a clean design of that kind in a new tab; New after
@@ -2297,7 +2333,7 @@ mod tests {
         h.frames(3);
         let part = crate::scenario::rect_of("home:new_part").unwrap();
         assert!((part.left() - first.left()).abs() < 0.5 && (part.top() - first.top()).abs() < 0.5, "{part:?}: where New design was");
-        for id in ["home:new_part", "home:new_assembly", "home:new_drawing", "home:open_tile"] {
+        for id in ["home:new_part", "home:new_assembly", "home:new_drawing", "home:new_sheet_metal"] {
             let rect = crate::scenario::rect_of(id).unwrap();
             assert!((rect.top() - part.top()).abs() < 0.5, "{id}: the new tiles must share a row");
             assert!(page.contains_rect(rect), "{id}: card is off screen");

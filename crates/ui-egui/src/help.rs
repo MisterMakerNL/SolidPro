@@ -174,7 +174,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
         let mut items = Vec::new();
         for (id, label, icon) in [
             ("docs", "Documentation", "library"),
-            ("about", "About SolidCraft", "help"),
+            ("about", tr!("about.solidpro_title"), "help"),
             ("updates", tr!("update.check_for_updates"), "update"),
             ("shortcuts", "Keyboard Shortcuts", "list"),
             ("messages", "Messages…", "list"),
@@ -219,20 +219,35 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     crate::messages::show(app, ctx);
 }
 
+/// The SolidPro wordmark the About window shows (`docs/solidpro`, its author's own artwork).
+const SOLIDPRO_WORDMARK: &[u8] = include_bytes!("../../../docs/solidpro/solidpro-wordmark.png");
+
+/// The wordmark as a texture, decoded once per window context; none when it can't be decoded.
+fn solidpro_wordmark(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("sc_solidpro_wordmark");
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let image = image::load_from_memory_with_format(SOLIDPRO_WORDMARK, image::ImageFormat::Png).ok()?.to_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let texture = ctx.load_texture("solidpro_wordmark", egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()), egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
 fn about(app: &mut SolveApp, ctx: &egui::Context) {
     if !app.help.about {
         return;
     }
-    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", solidcraft_ui_text::tr_label("About SolidCraft"))
-        .cards(2.0)
-        .actions("", "ui.close", None)
-        .show(ctx, true, |ui| {
+    let title = tr!(app, "about.solidpro_title").to_string();
+    let (closed, action) =
+        ui_kit::Window::new(egui::Id::unique("sc_about"), "help", &title).cards(2.0).actions("", "ui.close", None).show(ctx, true, |ui| {
+            if let Some(texture) = solidpro_wordmark(ui.ctx()) {
+                let width = (solidcraft_theme::Tokens::get().space_24 * 14.0).min(ui.available_width());
+                ui.add(egui::Image::new(&texture).max_width(width));
+            }
             ui_kit::text(ui, &tr!("help.build", version = VERSION, commit = COMMIT, date = BUILD_DATE), ui_kit::Text::Report("version", false));
-            ui_kit::text(
-                ui,
-                solidcraft_ui_text::tr_label("Open-source parametric 3D CAD in Rust. Licensed MIT OR Apache-2.0."),
-                ui_kit::Text::Note("description"),
-            );
+            ui_kit::text(ui, tr!(app, "about.solidpro_description"), ui_kit::Text::Note("description"));
             crate::policy::note(app, ui, "about:managed");
             ui.horizontal(|ui| {
                 for link in crate::links::LINKS {

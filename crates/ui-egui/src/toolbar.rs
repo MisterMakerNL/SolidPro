@@ -4730,7 +4730,7 @@ mod header_report_tests {
         h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
         assert!(h.app.help.menu);
         let version = tr!("help.version", version = crate::update::current_version());
-        assert!(h.widget("About SolidCraft").is_some());
+        assert!(h.widget("About SolidPro").is_some());
         assert!(h.widget(&version).is_none(), "the Help menu has no version row");
     }
 
@@ -4773,7 +4773,7 @@ mod header_report_tests {
         h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
         assert!(h.app.help.menu);
         let version = tr!("help.version", version = crate::update::current_version());
-        let [_, about] = h.widget("About SolidCraft").unwrap();
+        let [_, about] = h.widget("About SolidPro").unwrap();
         let [_, row] = h.widget(&version).expect("the Help menu lists the version");
         let [_, shortcuts] = h.widget("Keyboard Shortcuts").unwrap();
         assert!(about < row && row < shortcuts, "between About and Keyboard Shortcuts");

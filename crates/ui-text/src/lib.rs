@@ -460,6 +460,18 @@ impl Locale {
                 return self.text(id);
             }
         }
+        // SolidPro: in a build whose catalogs name the app SolidPro, a label the code still
+        // writes with the old name is looked up by the new one.
+        if label.contains("SolidCraft") {
+            let renamed = label.replace("SolidCraft", "SolidPro");
+            if let Some(text) = english
+                .label_ids()
+                .get(renamed.as_str())
+                .and_then(|ids| ids.iter().rev().find_map(|id| self.own(id).or_else(|| english.messages().get(*id).map(String::as_str))))
+            {
+                return text;
+            }
+        }
         self.text(label)
     }
 

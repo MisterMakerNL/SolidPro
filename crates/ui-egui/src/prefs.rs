@@ -1645,7 +1645,7 @@ macro_rules! preference_settings {
         pub(crate) const FIELD_PAGES: &[(&str, Option<usize>)] = &[$((stringify!($field), preference_settings!(@page $($page)?)),)*];
 
         fn reset_preferences(p: &mut Prefs, page: usize) {
-            let d = Prefs::default();
+            let d = solidpro_defaults();
             $($(if page == $page { p.$field = d.$field; })?)*
         }
 
@@ -4827,6 +4827,23 @@ fn pop_out_window_defaults<'de, D: serde::Deserializer<'de>>(deserializer: D) ->
 /// Saved preferences, keeping every one that still reads. A value this version doesn't
 /// understand (a setting a newer or older release saved differently, a hand edit) falls back to
 /// its default on its own instead of discarding all of them.
+/// SolidPro's default settings: its author's UI and preferences, without the theme or anything
+/// personal (`docs/solidpro/solidpro-default-settings.json`). A first launch loads them whole;
+/// Restore page defaults takes a page's preferences from them.
+pub const SOLIDPRO_DEFAULTS: &str = include_str!("../../../docs/solidpro/solidpro-default-settings.json");
+
+/// The preferences SolidPro starts from and restores. Tests keep SolidCraft's own defaults, so
+/// they stay the same as SolidCraft's.
+pub fn solidpro_defaults() -> Prefs {
+    if cfg!(test) {
+        return Prefs::default();
+    }
+    serde_json::from_str::<serde_json::Value>(SOLIDPRO_DEFAULTS)
+        .ok()
+        .and_then(|all| all.get("preferences").cloned())
+        .map_or_else(Prefs::default, |prefs| lenient(&prefs))
+}
+
 pub fn lenient(saved: &serde_json::Value) -> Prefs {
     if let Ok(p) = serde_json::from_value::<Prefs>(saved.clone()) {
         return limit_toolbar_tabs(limit_disabled_plugins(migrate(p)));

@@ -146,6 +146,21 @@ fn merged_locales() -> Result<(), String> {
         let latin = cyrillic.iter().map(|(id, text)| (id.clone(), Value::String(serbian_latin(text.as_str().unwrap_or_default())))).collect();
         catalogs.entry("sr-Latn".to_string()).or_insert(latin);
     }
+    // SolidPro: a build with SOLIDPRO_BRAND=1 (the release builds) names the app SolidPro in every
+    // message of every language. Other builds, the tests among them, keep the catalogs as they are,
+    // so they stay the same as SolidCraft's.
+    println!("cargo:rerun-if-env-changed=SOLIDPRO_BRAND");
+    if std::env::var("SOLIDPRO_BRAND").is_ok_and(|v| v == "1") {
+        for catalog in catalogs.values_mut() {
+            for text in catalog.values_mut() {
+                if let Value::String(s) = text
+                    && s.contains("SolidCraft")
+                {
+                    *s = s.replace("SolidCraft", "SolidPro");
+                }
+            }
+        }
+    }
     let out = std::path::Path::new(&std::env::var("OUT_DIR").map_err(|e| e.to_string())?).join("locales");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     numbered_tables(&catalogs, &out)?;
